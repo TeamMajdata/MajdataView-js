@@ -71,3 +71,30 @@ it('keeps the board and last good chart during editor changes and host re-render
   expect(board.setChart).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledOnce();
 });
+
+it('downloads the video again after an error, and gives up if it fails right away', async () => {
+  const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  await act(async () => root.render(<MajView {...props} videoUrl="video.mp4" preloadVideo />));
+  const video = () => container.querySelector('video')!;
+  const first = video();
+  expect(load.mock.contexts).toEqual([first]);
+
+  await act(async () => first.dispatchEvent(new Event('loadeddata')));
+  expect(first.className).toBe('visible');
+  await act(async () => first.dispatchEvent(new Event('error')));
+  const second = video();
+  expect(second).not.toBe(first);
+  expect(second.className).toBe('');
+  expect(load.mock.contexts).toEqual([first, second]);
+
+  // 重新加载成功后不能再换一次元素
+  await act(async () => second.dispatchEvent(new Event('loadeddata')));
+  expect(video()).toBe(second);
+  expect(second.className).toBe('visible');
+
+  await act(async () => second.dispatchEvent(new Event('error')));
+  expect(video()).toBe(second);
+  expect(second.className).toBe('');
+  expect(load).toHaveBeenCalledTimes(2);
+  load.mockRestore();
+});
