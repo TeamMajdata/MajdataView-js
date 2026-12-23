@@ -1,0 +1,25 @@
+{
+  "name": "@majdata/majview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./simai": "./src/core/simai.js",
+    "./chart-cache": "./src/core/chartCache.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "simai:golden": "node scripts/gen-simai-golden.mjs",
+    "majview:paths": "node scripts/gen-majview-paths.mjs"
+  },
+  "dependencies": {
+    "pixi.js": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.15",
+    "jsdom": "29.1.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "vitest": "4.1.7"
+  }
+}

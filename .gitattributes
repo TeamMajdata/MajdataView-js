@@ -1,0 +1,5 @@
+* text=auto
+*.webp binary
+*.woff2 binary
+*.png binary
+*.mp3 binary
