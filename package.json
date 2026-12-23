@@ -4,22 +4,37 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/index.ts",
     "./simai": "./src/core/simai.js",
-    "./chart-cache": "./src/core/chartCache.ts"
+    "./chart-cache": "./src/core/chartCache.ts",
+    "./skin": "./src/skin.ts"
   },
   "scripts": {
     "test": "vitest run",
     "simai:golden": "node scripts/gen-simai-golden.mjs",
-    "majview:paths": "node scripts/gen-majview-paths.mjs"
+    "majview:paths": "node scripts/gen-majview-paths.mjs",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "pixi.js": "8.23.0"
+    "pixi.js": "8.23.0",
+    "react-icons": "5.5.0"
   },
   "devDependencies": {
     "@types/node": "24.10.15",
     "jsdom": "29.1.1",
     "typescript": "5.9.3",
     "vite": "7.3.1",
-    "vitest": "4.1.7"
+    "vitest": "4.1.7",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   }
 }

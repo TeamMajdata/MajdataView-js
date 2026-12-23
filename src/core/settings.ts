@@ -73,12 +73,13 @@ export function migrateLegacySettings(raw: string | null): Record<string, unknow
   };
 }
 
-export function loadSettings(): ViewSettings {
+export function loadSettings(key: string | false = STORAGE_KEY): ViewSettings {
+  if (key === false) return defaultSettings();
   let saved: Record<string, unknown> = {};
   try {
-    const json = localStorage.getItem(STORAGE_KEY);
+    const json = localStorage.getItem(key);
     if (json) saved = JSON.parse(json);
-    else saved = migrateLegacySettings(localStorage.getItem(LEGACY_KEY)) ?? {};
+    else if (key === STORAGE_KEY) saved = migrateLegacySettings(localStorage.getItem(LEGACY_KEY)) ?? {};
   } catch { /* 无痕模式或数据损坏时用默认值 */ }
   return parseSettings(saved);
 }
@@ -100,9 +101,10 @@ function parseSettings(saved: Record<string, unknown>): ViewSettings {
   return settings;
 }
 
-export function saveSettings(settings: ViewSettings) {
+export function saveSettings(settings: ViewSettings, key: string | false = STORAGE_KEY) {
+  if (key === false) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(key, JSON.stringify(settings));
   } catch { /* 存不了就只在本次生效 */ }
 }
 

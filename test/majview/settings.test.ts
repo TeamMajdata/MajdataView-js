@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultSettings, loadSettings, migrateLegacySettings } from '../../src/core/settings';
+import { defaultSettings, loadSettings, saveSettings, migrateLegacySettings } from '../../src/core/settings';
 
 /**
  * 旧版 Unity 播放器的 `MajdataSettings` 顺序（MajdataView_web 的 SettingsManager.cs）：
@@ -89,4 +89,15 @@ describe('loadSettings', () => {
     localStorage.setItem('MajdataSettings', 'not,a,setting,string');
     expect(loadSettings()).toMatchObject({ NoteSpeed: 75, TouchSpeed: 75, Offset: 0, FirstOffset: 0 });
   });
+});
+
+it('separates host preferences from legacy and default settings', () => {
+  localStorage.setItem('MajdataSettings', legacy(0, 83, 72, 8));
+  expect(loadSettings('preview')).toEqual(defaultSettings());
+  saveSettings({ ...defaultSettings(), NoteSpeed: 111 }, 'preview');
+  expect(loadSettings('preview').NoteSpeed).toBe(111);
+  expect(loadSettings().NoteSpeed).toBe(83);
+  saveSettings({ ...defaultSettings(), NoteSpeed: 156 }, false);
+  expect(loadSettings(false)).toEqual(defaultSettings());
+  expect(localStorage.length).toBe(2);
 });
