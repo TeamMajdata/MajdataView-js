@@ -25,12 +25,17 @@ import { chartStart, scoreTimeline } from './core/timeline.js';
 import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX, ARROW_SEEK_SEC, ARROW_STEP_SEC, BRIGHT_DRAG_PX, KEY_FAST_RATE, LONG_PRESS_MS, SCRUB_SLOP_PX, TAP_SLOP_PX, VERTICAL_SLOP_PX, VOLUME_DRAG_PX, seekTarget } from './core/gestures.js';
 import { createPerf, perfForced } from './core/perf.js';
 import { loadChartText } from './core/chartCache';
+import { VideoSync } from './core/videoSync';
 import { clamp } from './core/geometry.js';
 import { loadSettings, saveSettings, type ViewSettings } from './core/settings';
 import MajViewSettings from './MajViewSettings';
 import './majview.css';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+/** PV 缓冲超过这么久就换成封面；短的 seek 不闪 */
+const VIDEO_COVER_DELAY_MS = 300;
+/** PV 出错后重挂一次；这段时间内又出错就放弃，避免坏文件反复下载 */
+const VIDEO_RETRY_INTERVAL_MS = 10_000;
 
 /** 加载各阶段的 performance 标记，便于在控制台/Performance 面板里核对耗时 */
 function mark(name: string) {
@@ -356,6 +361,11 @@ function Player({
    * 一旦抛过，这个 `<video>` 就再也放不出画面了；重挂一次元素就能恢复，不能直接永久隐藏。
    */
   const [videoAttempt, setVideoAttempt] = useState(0);
+  const lastVideoErrorRef = useRef(-Infinity);
+  /** PV 正在缓冲、画面跟不上：先露出封面 */
+  const [videoBuffering, setVideoBuffering] = useState(false);
+  const videoWaitingSinceRef = useRef<number | null>(null);
+  const videoSyncRef = useRef(new VideoSync());
   // 背景 PV 在第一次点播放前不挂 src：否则打开页面就把整段视频下下来了
   const [videoArmed, setVideoArmed] = useState(false);
   /** 编辑器里谱面一就绪就挂 src 预加载；song 页仍然点播放才拉 */
@@ -368,35 +378,22 @@ function Player({
 
   const currentTime = () => transportRef.current?.time ?? previewTimeRef.current;
 
-  /**
-   * 视频跟着谱面时间走。
-   * 差得多（seek、掉帧）直接改 currentTime；差几十毫秒时用播放速率慢慢追，
-   * 不然会一直挂在阈值边缘（拖动后实测会残留 ~90ms）。
-   */
+  /** 视频跟着谱面时间走；怎么追、什么时候等缓冲见 VideoSync */
   const syncVideo = useCallback((force = false) => {
     const video = videoRef.current;
-    // 出过错的元素别再碰：等重挂一次（见 onError）
-    if (!video || video.error || video.readyState < 1 || !Number.isFinite(video.duration)) return;
+    if (!video) return;
     const transport = transportRef.current;
-    const time = transport?.time ?? previewTimeRef.current;
-    const rate = transport?.rate ?? 1;
-    // 不要正好 seek 到 duration：Chrome 会把它当成播完，之后再 play() 不一定回得来
-    const limit = Math.max(0, video.duration - 0.06);
-    const target = Math.max(0, Math.min(time, limit));
-    const drift = video.currentTime - target; // 正数：视频跑在谱面之前
-    const abs = Math.abs(drift);
-    if ((force && abs > 0.015) || abs > 0.15) {
-      video.currentTime = target;
-      video.playbackRate = rate;
-    } else if (abs > 0.02) {
-      // 每帧 ±3%，90ms 的偏差大约三秒内追平，看不出来
-      video.playbackRate = drift > 0 ? rate * 0.97 : rate * 1.03;
-    } else if (video.playbackRate !== rate) {
-      video.playbackRate = rate;
-    }
-    if (transport?.playing && time >= 0 && time < limit) {
-      if (video.paused) video.play().catch(() => {});
-    } else if (!video.paused) video.pause();
+    const ready = videoSyncRef.current.sync(video, {
+      time: transport?.time ?? previewTimeRef.current,
+      rate: transport?.rate ?? 1,
+      playing: transport?.playing ?? false,
+    }, force);
+    // 缓冲一小会儿不用管，久了就露出封面，别留一块黑屏或定格
+    const now = performance.now();
+    if (ready) videoWaitingSinceRef.current = null;
+    else videoWaitingSinceRef.current ??= now;
+    const since = videoWaitingSinceRef.current;
+    setVideoBuffering(since !== null && now - since > VIDEO_COVER_DELAY_MS);
   }, []);
 
   const frame = useCallback(() => {
@@ -777,12 +774,14 @@ function Player({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !attachVideo) return;
+    videoSyncRef.current.reset();
     video.load();
     // 预加载模式只下载、不试播（播放时 syncVideo 会接管）
     if (preloadVideo) return;
     const started = video.play();
     if (started) started.catch(() => { /* 还没解码完也没关系，syncVideo 会接着播 */ });
-  }, [attachVideo, videoUrl, preloadVideo]);
+    // videoAttempt：出错重挂的是一个新元素，也要重新 load()
+  }, [attachVideo, videoUrl, preloadVideo, videoAttempt]);
 
   // 谱面和渲染器都好了才画出来
   useEffect(() => {
@@ -897,7 +896,10 @@ function Player({
     // 真正要点播放了，才去拉背景 PV
     setVideoArmed(true);
     const video = videoRef.current;
-    if (video?.getAttribute('src') && !video.error) video.play().then(() => video.pause()).catch(() => {});
+    if (video?.getAttribute('src') && !video.error) {
+      // 网慢时要等很久才 resolve，那时可能已经在播了，别把它停掉
+      video.play().then(() => { if (!transportRef.current?.playing) video.pause(); }).catch(() => {});
+    }
     let transport = transportRef.current;
     if (!transport) {
       // 后台还没准备完（或者上次失败了）：等它好，期间显示“正在加载音乐”
@@ -1607,14 +1609,16 @@ function Player({
               muted
               playsInline
               preload={preloadVideo ? 'auto' : 'none'}
-              className={videoVisible ? 'visible' : undefined}
+              className={videoVisible && !videoBuffering ? 'visible' : undefined}
               onLoadedData={() => {
                 logger.current.log?.('majview', 'PV 就绪', { duration: videoRef.current?.duration ?? null, attempt: videoAttempt });
                 setVideoVisible(true);
-                // 这次加载成功了：重置重试计数，以后再出错还能再救一次
-                setVideoAttempt(0);
-                syncVideo(true);
+                // 播放中不强制对齐：视频可能正停在前面等音频
+                syncVideo(!transportRef.current?.playing);
               }}
+              // 暂停时没有逐帧循环，靠这两个事件把缓冲好的画面显示出来
+              onSeeked={() => syncVideo()}
+              onCanPlay={() => syncVideo()}
               onError={() => {
                 const video = videoRef.current;
                 logger.current.error?.('majview', 'PV 播放出错', video?.error ? { code: video.error.code, message: video.error.message } : null, {
@@ -1622,9 +1626,11 @@ function Player({
                   currentTime: video?.currentTime ?? null,
                   duration: video?.duration ?? null,
                 });
-                // 先重挂一次；还是不行才藏起来（坏文件 / 不支持的编码）
-                if (videoAttempt === 0) setVideoAttempt(1);
-                else setVideoVisible(false);
+                // 先藏起来重挂一次；刚重挂完又出错就不再试了（坏文件 / 不支持的编码）
+                setVideoVisible(false);
+                const now = performance.now();
+                if (now - lastVideoErrorRef.current > VIDEO_RETRY_INTERVAL_MS) setVideoAttempt((attempt) => attempt + 1);
+                lastVideoErrorRef.current = now;
               }}
             />
           )}
