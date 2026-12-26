@@ -513,13 +513,15 @@ export class Board {
     const alpha = slideFadeIn(n, time, speed);
     if (!alpha) return;
     const style = variant(n);
+    // Legacy atlases provide only one set of WiFi mine bars.
+    const trackStyle = path.wifi && n.mine && n.brk && !this.skin.wifi_break_mine_0 ? '_mine' : style;
     const progress = slideProgress(n, time);
     const first = hiddenArrows(n, time, progress);
     const glow = n.brk && time > n.time - 0.05 ? shine(time) : 0;
     // Draw backwards so the first pass of a loop covers the second one.
     for (let j = path.bars.length - 1; j >= first; j--) {
       const b = path.bars[j];
-      const key = path.wifi ? 'wifi' + style + '_' + j : 'slide' + style;
+      const key = path.wifi ? 'wifi' + trackStyle + '_' + j : 'slide' + style;
       this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, alpha);
       if (glow) this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, glow, 0xffffff, 'add');
     }

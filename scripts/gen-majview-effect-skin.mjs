@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pack the additional Game judgment sprites from the local MajdataPlay checkout.
+// Pack Game judgment and slide sprites from the local MajdataPlay checkout.
 //   node scripts/gen-majview-effect-skin.mjs ../MajdataPlay/Assets
 // Only this optional maintenance script needs sharp (tested with 0.35.6).
 // It can be installed outside this workspace and resolved via NODE_PATH.
@@ -50,6 +50,8 @@ async function include(directory, match, names = {}) {
   }
 }
 
+await include(join(source, 'SlideSkins'), /^slide(?:_each|_break)?$/);
+await include(join(source, 'StarSkins'), /^star(?:_break|_each|_ex)?(?:_double)?$/);
 await include(join(source, 'JudgeTextSkins'), /^judge_text_(?:perfect|great|good|miss|break_\d+(?:_shine)?)$/);
 await include(join(source, 'SlideOKSkins'), /^(?:just|miss|toofast)_(?:str|curv|wifi)_/);
 await include(join(source, 'HoldSkins'), /^hold(?:_(?:break|each))?(?:_on)?$|^hold_(?:off|ex)$/);
@@ -88,5 +90,27 @@ for (const { key, data, width: srcWidth, w, h, l, t } of images) {
 atlas.pages = Math.max(atlas.pages, page + 1);
 await sharp(pixels, { raw: { width, height, channels: 4 } })
   .webp({ lossless: true }).toFile(join(skin, 'atlas-' + page + '.webp'));
+// The 33 WiFi images occupy full, untrimmed slots on the original pages.
+// Replace those slots in place to avoid a second copy of a large texture set.
+const wifi = new Map();
+for (const [name, [index, x, y, w, h, ow, oh]] of Object.entries(atlas.sprites)) {
+  if (!/^wifi_(?:each_|break_)?\d+$/.test(name)) continue;
+  if (w !== ow || h !== oh) throw Error('Unexpected trimmed WiFi sprite: ' + name);
+  if (!wifi.has(index)) wifi.set(index, []);
+  wifi.get(index).push({ name, x, y, w, h });
+}
+for (const [index, sprites] of wifi) {
+  const file = join(skin, 'atlas-' + index + '.webp');
+  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (const { name, x, y, w, h } of sprites) {
+    const input = join(source, 'WifiSkins', name + '.png');
+    const image = await sharp(input).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    if (w !== image.info.width || h !== image.info.height) throw Error('WiFi sprite resized: ' + name);
+    for (let j = 0; j < h; j++) {
+      image.data.copy(data, ((y + j) * info.width + x) * 4, j * w * 4, (j + 1) * w * 4);
+    }
+  }
+  await sharp(data, { raw: info }).webp({ lossless: true }).toFile(file);
+}
 writeFileSync(atlasPath, JSON.stringify(atlas) + '\n');
 console.log(`Packed ${images.length} Game sprites and ${aliases.length} aliases in atlas-${page}.webp (${width}x${height})`);

@@ -141,3 +141,13 @@ describe('SlideOK', () => {
     expect(slideResultTexture('curv_l', 1, {})).toBe('judge_text_good');
   });
 });
+
+it('draws every WiFi arrow and guide with a valid atlas key, including break mines', () => {
+  for (const mine of [false, true]) for (const brk of [false, true]) {
+    const result = draw({ ...slide('1w5[2:1]'), mine, brk }, 1.2);
+    expect(result.bars.length).toBeGreaterThanOrEqual(11);
+    for (const [key] of [...result.bars, ...result.stars]) expect(sprites).toHaveProperty(key);
+  }
+  expect(sprites.star.slice(5, 7)).toEqual([139, 139]);
+  expect(sprites.slide.slice(5, 7)).toEqual([70, 94]);
+});
