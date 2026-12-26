@@ -3,13 +3,27 @@ import {
   localUniformBit, localUniformBitGl, roundPixelsBit, roundPixelsBitGl,
 } from 'pixi.js';
 
-// A unit quad can be reused for any trimmed sprite, including each cap of a
-// sliced Hold. Keep the untrimmed UVs separate from the packed atlas UVs.
-export function createSpriteMesh(texture, gl, gpu, uniforms) {
-  const geometry = new MeshGeometry();
-  const shader = new Shader({
+// Compiling the same shader for every arrow stalls the first fully visible
+// frame of a Break slide. Share the two programs and immutable quad while
+// keeping the texture binding and uniforms local to each drawn sprite.
+const materials = new Map();
+function material(gl, gpu) {
+  let shared = materials.get(gl);
+  if (shared) return shared;
+  shared = {
     glProgram: compileHighShaderGlProgram({ name: gl.name, bits: [localUniformBitGl, roundPixelsBitGl, gl] }),
     gpuProgram: compileHighShaderGpuProgram({ name: gpu.name, bits: [localUniformBit, roundPixelsBit, gpu] }),
+    geometry: new MeshGeometry(),
+    users: 0,
+  };
+  materials.set(gl, shared);
+  return shared;
+}
+
+export function createSpriteMesh(texture, gl, gpu, uniforms) {
+  const shared = material(gl, gpu);
+  const shader = new Shader({
+    glProgram: shared.glProgram, gpuProgram: shared.gpuProgram,
     resources: {
       uTexture: texture.source, uSampler: texture.source.style,
       noteUniforms: {
@@ -19,10 +33,15 @@ export function createSpriteMesh(texture, gl, gpu, uniforms) {
       },
     },
   });
-  const mesh = new Mesh({ geometry, shader, texture, visible: false });
+  const mesh = new Mesh({ geometry: shared.geometry, shader, texture, visible: false });
+  shared.users++;
   mesh.once('destroyed', () => {
-    shader.destroy();
-    geometry.destroy();
+    const last = --shared.users === 0;
+    shader.destroy(last);
+    if (last) {
+      materials.delete(gl);
+      shared.geometry.destroy();
+    }
   });
   return mesh;
 }
