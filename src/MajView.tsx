@@ -586,7 +586,7 @@ function Player({
           return null;
         }
         transport.setFirstOffset(firstOffsetRef.current);
-        transport.move(previewTimeRef.current);
+        transport.move(previewTimeRef.current, rateRef.current);
         transportRef.current = transport;
         const missingSamples = Object.entries(transport.samples ?? {}).filter(([, buffer]) => !buffer).map(([name]) => name);
         logger.current.log?.('audio', '音轨就绪', {
@@ -774,7 +774,9 @@ function Player({
 
   const handledJump = useRef<number | null>(null);
   useEffect(() => {
-    if (!jump || !chart || handledJump.current === jump.key) return;
+    // Changing the play and sending a command in one render leaves the previous
+    // chart in React state until the new play and its score timeline are ready.
+    if (!jump || !chart || chart !== chartRef.current || handledJump.current === jump.key) return;
     let time: number;
     if (jump.kind === 'time') time = beginRef.current + jump.value;
     else {
@@ -971,8 +973,7 @@ function Player({
   seekRef.current = seek;
   const handledSeekTo = useRef<number | null>(null);
   useEffect(() => {
-    if (!seekTo || handledSeekTo.current === seekTo.key) return;
-    if (!chartRef.current) return;
+    if (!seekTo || !chart || chart !== chartRef.current || handledSeekTo.current === seekTo.key) return;
     handledSeekTo.current = seekTo.key;
     seekRef.current(Math.max(beginRef.current, seekTo.seconds));
   }, [seekTo, chart]);
@@ -994,7 +995,7 @@ function Player({
   const handledCommand = useRef<number | null>(null);
   useEffect(() => {
     // Loading a remote replay can outlive the render that delivered the command.
-    if (!command || !chartRef.current || handledCommand.current === command.key) return;
+    if (!command || !chart || chart !== chartRef.current || handledCommand.current === command.key) return;
     handledCommand.current = command.key;
     if (command.type === 'playPause') void togglePlayRef.current();
     else if (command.type === 'playOrRewind') void playOrRewindRef.current();

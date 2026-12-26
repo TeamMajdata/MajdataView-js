@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import MajView, { MajViewHost, type MajViewProps } from '../../src';
+import { Transport } from '../../src/core/audio.js';
 
 const board = vi.hoisted(() => ({ render: vi.fn(), setChart: vi.fn(), destroy: vi.fn() }));
 const create = vi.hoisted(() => vi.fn(async () => board));
@@ -197,4 +198,51 @@ it('keeps an external stop command pending while the replay loads', async () => 
   await act(async () => resolve(Response.json({ records: replay })));
   expect(board.render).toHaveBeenCalledWith(0.6);
   expect(board.render).toHaveBeenLastCalledWith(-2);
+});
+
+it('jumps to the new play when the source and jump change together', async () => {
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal('fetch', () => new Promise<Response>((done) => { resolve = done; }));
+  await act(async () => root.render(<MajView {...props} />));
+  await act(async () => root.render(
+    <MajView {...props} replayUrl="/play" jump={{ kind: 'combo', value: 3, key: 1 }} />,
+  ));
+  await act(async () => resolve(Response.json({ records: replay })));
+  // The third note misses 150 ms after the 1.0 s target, then the jump adds 1 ms.
+  expect(board.render.mock.lastCall![0]).toBeCloseTo(1.151);
+
+  await act(async () => root.render(
+    <MajView {...props} jump={{ kind: 'combo', value: 3, key: 2 }} />,
+  ));
+  expect(board.render.mock.lastCall![0]).toBeCloseTo(1.001);
+});
+
+it('rewinds to the new lead-in on a simultaneous local replay switch and stop', async () => {
+  await act(async () => root.render(<MajView {...props} />));
+  const early = [{ ...replay[0], timestampMs: -3250 }];
+  await act(async () => root.render(
+    <MajView {...props} replay={early} command={{ type: 'stop', key: 1 }} />,
+  ));
+  expect(board.render).toHaveBeenLastCalledWith(-3.25);
+});
+
+it('uses the selected replay speed when idle audio preloading finishes', async () => {
+  vi.stubGlobal('AudioContext', class {
+    close() {}
+    createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
+    async decodeAudioData() { return { duration: 10 }; }
+  });
+  vi.stubGlobal('fetch', async () => new Response(new Uint8Array(1)));
+  const load = vi.spyOn(Transport, 'load');
+  try {
+    await act(async () => root.render(<MajView {...props} replay={replay} rate={1.5} />));
+    await act(async () => {
+      idle();
+      await load.mock.results[0].value;
+    });
+    const transport = await load.mock.results[0].value;
+    expect(transport.rate).toBe(1.5);
+  } finally {
+    load.mockRestore();
+  }
 });
