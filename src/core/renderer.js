@@ -8,6 +8,7 @@ import { sampleEffectSprite } from './effectSampling.js';
 import { addJudgeFallbacks } from './effects.js';
 import { createHanabiRays } from './hanabi.js';
 import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
+import { displayedDeluxe } from './replayScore';
 import { sensorPoint } from './geometry.js';
 import {
   displayIndex, gameFrameRate, hanabiTimeline, judgementTime, lowerBound, upperBound, scoreTimeline, scoreAt,
@@ -323,7 +324,7 @@ export class Board {
         if (this.summary) writeCounter(this.summary, [
           ['All', count + '/' + this.scores.length],
           ['FiNALE', (Math.floor(classic * 100) / 100).toFixed(2) + '%'],
-          ['DELUXE', (Math.floor(deluxe * 10000) / 10000).toFixed(4) + '%'],
+          ['DELUXE', (displayedDeluxe(deluxe, this.scores[count - 1]?.score, totals) / 10000).toFixed(4) + '%'],
           ...(this.chart.replay ? [['DX Score', String(dxScore)]] : []),
         ]);
         this.lastCount = count;

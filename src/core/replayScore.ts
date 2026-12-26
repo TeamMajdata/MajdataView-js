@@ -54,14 +54,43 @@ export function createScoreAccumulator() {
   };
 }
 
+const maxBaseScore = (totals: readonly number[]) =>
+  totals.reduce((sum, count, i) => sum + count * WEIGHTS[i] * 500, 0);
+
 /** Game ObjectCounter 的两种累加达成率。绝赞额外分在 DX 制下共占一个百分点。 */
 export function replayAccuracy(score: ReplayScore | undefined, totals: readonly number[]) {
-  const maxBase = totals.reduce((sum, count, i) => sum + count * WEIGHTS[i] * 500, 0);
+  const maxBase = maxBaseScore(totals);
   if (!score || !maxBase) return { classic: 0, deluxe: 0 };
   const maxBonus = totals[BREAK] * 100 || 1;
   return {
     classic: (100 * (score.base + score.classicBonus)) / maxBase,
-    // 先通分再除，避免两次浮点除法相加使 21.6000% 向下截断成 21.5999%。
+    // 先通分再除，保留对外的数值精度。显示时再按 Game 的规则截断。
     deluxe: (100 * score.base * maxBonus + score.deluxeBonus * maxBase) / (maxBase * maxBonus),
   };
+}
+
+/** Ten-thousandths of a percentage point as displayed by Game's ObjectCounter. */
+export function displayedDeluxe(rate: number, score: ReplayScore | undefined, totals: readonly number[]) {
+  const scaled = rate * 10000;
+  if (!score?.deluxeBonus || !totals[BREAK] || Math.abs(scaled - Math.round(scaled)) > 2 * Number.EPSILON * scaled)
+    return Math.floor(scaled);
+
+  // Near a truncation boundary, reproduce the two Decimal divisions at
+  // 28 places. Addition keeps the greater of the two fractional scales.
+  const maxBase = BigInt(maxBaseScore(totals)), maxBonus = 10000n * BigInt(totals[BREAK]);
+  let scale = 10n ** 28n;
+  let base = (BigInt(score.base) * scale + maxBase / 2n) / maxBase;
+  let bonus = (BigInt(score.deluxeBonus) * scale + maxBonus / 2n) / maxBonus;
+  while (scale > 1n && base % 10n === 0n && bonus % 10n === 0n) {
+    base /= 10n;
+    bonus /= 10n;
+    scale /= 10n;
+  }
+  // Fit the percentage into Decimal's 96-bit coefficient before ToDouble.
+  let percent = (base + bonus) * 100n;
+  while (percent >= (1n << 96n)) {
+    percent /= 10n;
+    scale /= 10n;
+  }
+  return Math.floor(Number(percent) / Number(scale) * 10000);
 }

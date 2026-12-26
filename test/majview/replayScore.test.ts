@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { indexReplay } from '../../src/core/replay';
 import { withReplay } from '../../src/core/replayChart';
-import { createScoreAccumulator, replayAccuracy } from '../../src/core/replayScore';
+import { createScoreAccumulator, displayedDeluxe, replayAccuracy } from '../../src/core/replayScore';
 import { compileChart } from '../../src/core/simai.js';
 import { scoreAt, scoreTimeline, upperBound } from '../../src/core/timeline.js';
 
@@ -63,11 +63,17 @@ describe('replay scoring (MajdataPlay ObjectCounter)', () => {
     expect(replayAccuracy(undefined, [0, 0, 0, 0, 0])).toEqual({ classic: 0, deluxe: 0 });
   });
 
-  it('preserves the last displayed DX digit when a break bonus completes a decimal', () => {
+  it('preserves the exact rate while displaying the Mono counter at a recurring decimal boundary', () => {
     const add = createScoreAccumulator();
     add(4, 2);
     add(4, 2);
-    expect(replayAccuracy(add(4, 2), [0, 0, 0, 0, 7]).deluxe).toBe(21.6);
+    const score = add(4, 2), totals = [0, 0, 0, 0, 7];
+    const { deluxe } = replayAccuracy(score, totals);
+    expect(deluxe).toBe(21.6);
+    expect(displayedDeluxe(deluxe, score, totals)).toBe(215999);
+    expect(displayedDeluxe(0, undefined, totals)).toBe(0);
+    const perfect = createScoreAccumulator()(4, 7);
+    expect(displayedDeluxe(101, perfect, [0, 0, 0, 0, 1])).toBe(1010000);
   });
 });
 
