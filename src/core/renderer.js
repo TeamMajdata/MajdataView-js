@@ -496,7 +496,7 @@ export class Board {
   slide(n, time, speed) {
     const path = n.slidePath;
     const tail = time - (n.judgement?.time ?? n.end);
-    if (tail > 0) {
+    if (tail >= 0) {
       const alpha = slideResultAlpha(tail);
       if (!alpha) return;
       const grade = n.judgement?.grade ?? 7;

@@ -87,6 +87,9 @@ describe('SlideBase and SingleSlideBase', () => {
     expect(draw(note, 2.8).stars[0][1]).toBeCloseTo(lanePoint(5).x);
     expect(draw(note, 1.8).bars).toHaveLength(14);
     expect(draw(note, 1.7).bars).toHaveLength(19);
+    // End deactivates the slide during the same update that reports the score.
+    expect(draw(note, 2.9)).toEqual({ bars: [], stars: [], results: [] });
+    expect(draw(note, 2.9 - 1 / 120).bars).toHaveLength(3);
     expect(draw(note, 2.95).results[0][0]).toBe('just_str_l_late_gd');
     expect(draw(note, 2.95).stars).toHaveLength(0);
   });
