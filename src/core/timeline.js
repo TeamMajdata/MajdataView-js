@@ -3,10 +3,15 @@ import { createScoreAccumulator, replayAccuracy } from './replayScore';
 export const channels = {
   answer: 'Answer',
   judge: 'Judge',
+  tap_good: 'Judge',
+  tap_great: 'Judge',
+  tap_miss: 'Judge',
   judge_break: 'Judge',
   judge_ex: 'EX',
   break: 'Break',
   slide: 'Slide',
+  slide_break_start: 'Slide',
+  slide_break_slide: 'Break',
   touch: 'Touch',
   touchHold_riser: 'Touch',
   hanabi: 'Hanabi',
@@ -45,12 +50,34 @@ export function soundEvents(chart) {
   const raw = [];
   const add = (time, name, length = 0) => raw.push({ time, name, length });
   for (const time of clockTimes(chart)) add(time, 'clock');
+  // Answer follows the chart. The player's feedback follows the recorded inputs,
+  // including early hits, interrupted TouchHolds and failed slides.
+  const tap = (time, grade, note) => {
+    if (!hit(grade)) return;
+    if (note?.brk) {
+      if (grade === 7) add(time, 'break');
+      add(time, 'judge_break');
+    } else if (note?.ex) add(time, 'judge_ex');
+    else {
+      const rank = Math.abs(grade - 7);
+      add(time, rank === 6 ? 'tap_good' : rank >= 3 ? 'tap_great' : 'judge');
+    }
+  };
   for (const n of chart.notes) {
-    if (n.mine) continue;
+    const result = n.judgement;
+    const grade = result?.grade ?? 7;
+    const time = judgementTime(n);
+    if (n.mine) {
+      if (!hit(grade) && n.kind !== 'slide') add(time, 'tap_miss');
+      continue;
+    }
     if (n.kind === 'slide') {
-      // slide 本身不响 answer（星星头是单独的 tap，由它来响）
-      add(n.travel, 'slide');
-      if (n.brk) add(n.end, 'break');
+      const start = result ? result.slideStart : n.travel;
+      if (start != null) add(start, n.brk ? 'slide_break_start' : 'slide');
+      if (n.brk && grade === 7) {
+        add(time, 'slide_break_slide');
+        add(time, 'break');
+      }
       continue;
     }
     add(n.time, 'answer');
@@ -58,32 +85,26 @@ export function soundEvents(chart) {
     const long = (n.kind === 'hold' || n.kind === 'touchHold') && n.end - n.time >= FRAME;
     if (long) add(n.end, 'answer');
     if (n.kind === 'touchHold') {
-      // 和 Play 的 TouchHoldDrop 一样：头判只起 riser（不响 touch），riser 一直响到结束判定才停，
-      // 结束判定时响一下普通 tap 判定音（PlayTapSound，TouchHold 固定按非 break、非 EX 处理）
-      if (long) add(n.time, 'touchHold_riser', n.end - n.time);
-      add(n.end, 'judge');
-      if (n.firework) add(n.end, 'hanabi');
-    } else if (n.kind === 'touch') {
-      add(n.time, 'touch');
-      if (n.firework) add(n.end, 'hanabi');
-    } else {
-      if (n.brk) {
-        add(n.time, 'break');
-        add(n.time, 'judge_break');
+      if (long) {
+        for (const span of result?.held ?? [{ start: n.time, end: n.end }]) {
+          if (span.end > span.start) add(span.start, 'touchHold_riser', span.end - span.start);
+        }
       }
-      if (n.ex) add(n.time, 'judge_ex');
-      if (!n.ex && !n.brk) add(n.time, 'judge');
-      // hold 尾判和 Play 的 HoldDrop.End() 一样：不管 hold 本身是 EX 还是绝赞，都按普通 tap 判定音响
-      // （IsBreak = false、IsEX = false）。以前只给普通 hold 加，EX / 绝赞 hold 的尾巴不响
-      if (long) add(n.end, 'judge');
-    }
+      tap(time, grade);
+    } else if (n.kind === 'touch' && !n.brk) {
+      if (hit(grade)) add(time, 'touch');
+    } else if (n.kind === 'hold') {
+      tap(result?.headTime ?? n.time, result?.headGrade ?? grade, n);
+      if (long) tap(time, grade);
+    } else tap(time, grade, n);
+    if (n.firework && hit(grade) && n.kind.startsWith('touch')) add(time, 'hanabi');
   }
   raw.sort((a, b) => a.time - b.time);
   const events = [];
   const last = new Map();
   for (const e of raw) {
     const previous = last.get(e.name);
-    if (previous && e.time - previous.time < FRAME) {
+    if (previous && e.time - previous.time < Math.max(previous.length, FRAME)) {
       // 只有持续音（touchhold 的 riser）要把长度延到后一个的结尾；一次性的音效 length 是 0（播完为止），
       // 不能改：以前这里把相隔几毫秒的两个 tap 合并后的 judge / answer 设成了几毫秒长，响一下就被掐断
       if (previous.length > 0) previous.length = Math.max(previous.length, e.time + e.length - previous.time);

@@ -61,6 +61,12 @@ const CLOCK_SNAP_SEC = 0.05; // 误差超过这个值直接对齐（seek / 挂�
 const CLOCK_CORRECTION = 0.1; // 每个音频块纠掉 10% 的误差
 const CLOCK_MAX_SLEW = 0.002; // 单次最多纠 2ms，改太快画面会抖
 
+// Earlier custom skins may only provide the original autoplay sounds.
+const optionalSamples = {
+  tap_good: 'judge', tap_great: 'judge', tap_miss: null,
+  slide_break_start: 'slide', slide_break_slide: null,
+};
+
 export class Transport {
   constructor(context, song, samples, chart, settings) {
     this.context = context;
@@ -94,20 +100,29 @@ export class Transport {
     this.setSettings(settings);
   }
   static async load(context, songUrl, chart, settings, signal, sampleBase) {
-    // 所有音效样本都加载，而不是只加载当前谱面用到的：编辑器里空难度 / 新建空白谱面一开始
+    // 本模式的音效样本都加载，而不是只加载当前谱面用到的：编辑器里空难度 / 新建空白谱面一开始
     // 没有 note，按需加载会导致之后敲进来的 note 没声音（samples 表里没有对应名字）。
-    const names = new Set(Object.keys(channels));
+    const names = Object.keys(channels).filter((name) => chart.replay || !name.startsWith('tap_'));
     const [song, entries] = await Promise.all([
       audioBuffer(context, songUrl, signal),
       Promise.all(
-        [...names].map(async (name) => [
-          name,
-          await audioBuffer(context, new URL(name + '.mp3', new URL(sampleBase, document.baseURI)), signal),
-        ]),
+        names.map(async (name) => {
+          const url = new URL(name + '.mp3', new URL(sampleBase, document.baseURI));
+          try {
+            return [name, await audioBuffer(context, url, signal)];
+          } catch (error) {
+            if (signal.aborted || !Object.hasOwn(optionalSamples, name)) throw error;
+            return [name, null];
+          }
+        }),
       ),
     ]);
     signal.throwIfAborted();
-    return new Transport(context, song, Object.fromEntries(entries), chart, settings);
+    const samples = Object.fromEntries(entries);
+    for (const [name, fallback] of Object.entries(optionalSamples)) {
+      if (fallback && !samples[name]) samples[name] = samples[fallback];
+    }
+    return new Transport(context, song, samples, chart, settings);
   }
   // 画面跟着“耳朵听到的”时间走：音频时钟减去输出延迟（蓝牙耳机可能有一两百毫秒）。
   // Safari 不一定给出 outputLatency，这时为 0，靠设置里的偏移手动校准。

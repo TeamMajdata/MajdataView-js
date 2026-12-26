@@ -183,3 +183,42 @@ describe('Game effect lifetimes', () => {
     expect(early.from).toBe(0.9);
   });
 });
+
+describe('replay audio', () => {
+  it('keeps the chart answers while feedback follows the player and misses stay silent', () => {
+    const events = soundEvents({ notes: [
+      { ...tap(1), judgement: { time: 0.94, grade: 10 } },
+      { ...tap(2), judgement: { time: 2.15, grade: 0 } },
+      { ...tap(3), brk: true, judgement: { time: 3.03, grade: 6 } },
+      { ...tap(4), mine: true, judgement: { time: 4, grade: 14 } },
+    ] });
+    expect(events.map((e) => [e.time, e.name])).toEqual([
+      [0.94, 'tap_great'], [1, 'answer'], [2, 'answer'], [3, 'answer'], [3.03, 'judge_break'], [4, 'tap_miss'],
+    ]);
+  });
+
+  it('gates touch risers on held spans and suppresses a missed firework', () => {
+    const events = soundEvents({ notes: [
+      { kind: 'touchHold', time: 1, end: 4, judgement: { time: 4, grade: 1, held: [
+        { start: 1.05, end: 1.55 }, { start: 3.5, end: 4 },
+      ] } },
+      { kind: 'touch', time: 3, end: 3, firework: true, judgement: { grade: 0, time: 3.3 } },
+    ] });
+    expect(events.filter((e) => e.name !== 'answer')).toEqual([
+      { time: 1.05, name: 'touchHold_riser', length: 0.5 },
+      { time: 3.5, name: 'touchHold_riser', length: 0.5 },
+      { time: 4, name: 'tap_good', length: 0 },
+    ]);
+  });
+
+  it('uses separate head/tail grades and only sounds a slide the player started', () => {
+    const events = soundEvents({ notes: [
+      { kind: 'hold', time: 1, end: 2, ex: true, judgement: { time: 2, grade: 3, headGrade: 7, headTime: 0.91 } },
+      { kind: 'slide', travel: 3, end: 4, judgement: { grade: 0, time: 4.6 } },
+      { kind: 'slide', travel: 5, end: 6, brk: true, judgement: { grade: 7, time: 6.1, slideStart: 5.1 } },
+    ] });
+    expect(events.filter((e) => e.name !== 'answer').map((e) => [e.name, e.time])).toEqual([
+      ['judge_ex', 0.91], ['tap_great', 2], ['slide_break_start', 5.1], ['slide_break_slide', 6.1], ['break', 6.1],
+    ]);
+  });
+});
