@@ -34,6 +34,18 @@ it('requires an individual play and does not silently select a different difficu
   await expect(resolveReplayChart(id)).rejects.toThrow('难度');
 });
 
+it('skips chart requests for a confirmed missing replay and accepts an available one', async () => {
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...score, hasRecord: false }))
+    .mockResolvedValueOnce(Response.json({ ...score, hasRecord: true }))
+    .mockResolvedValueOnce(Response.json(info));
+  vi.stubGlobal('fetch', request);
+  await expect(resolveReplayChart(id)).rejects.toMatchObject({ status: 404 });
+  expect(request).toHaveBeenCalledOnce();
+  await expect(resolveReplayChart(id)).resolves.toMatchObject({ level: 4, playRecordId: id });
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
 it('handles a deleted chart, missing media and an aborted lookup', async () => {
   const request = vi.fn().mockResolvedValueOnce(Response.json(score)).mockResolvedValueOnce(new Response(null, { status: 404 }))
     .mockResolvedValueOnce(Response.json(score)).mockResolvedValueOnce(Response.json({ ...info, resources: {} }))

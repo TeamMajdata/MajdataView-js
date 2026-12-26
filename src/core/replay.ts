@@ -169,6 +169,29 @@ export async function readReplayJson(response: Response) {
   }
 }
 
+/** Shared by the player and the offline score check. A best score can mix several plays. */
+export async function lookupReplay(playRecordId: string, apiBase?: string, signal?: AbortSignal) {
+  const base = replayApiRoot(playRecordId, apiBase);
+  const result = await fetch(`${base}/maiscore/by-id/${playRecordId}`, { signal });
+  if (!result.ok) throw new ReplayRequestError(result.status);
+  const score = await readReplayJson(result);
+  signal?.throwIfAborted();
+  if (typeof score?.playRecordId !== 'string' || score.playRecordId.toLowerCase() !== playRecordId.toLowerCase()) {
+    throw Error('请从最佳成绩的 modifications 中选择一次游玩的 playRecordId');
+  }
+  // Older APIs omit this flag. Only an explicit false rules out a recording.
+  if (score.hasRecord === false) throw new ReplayRequestError(404);
+  if (!score.chartId || !score.levelHash) throw Error('成绩缺少谱面或难度信息');
+
+  const response = await fetch(`${base}/maichart/${encodeURIComponent(score.chartId)}/info`, { signal });
+  if (!response.ok) throw Error(`回放谱面加载失败 (${response.status})`);
+  const { metadata, resources, levelHashes } = await readReplayJson(response);
+  signal?.throwIfAborted();
+  const level = Array.isArray(levelHashes) ? levelHashes.indexOf(score.levelHash) : -1;
+  if (level < 0) throw Error('当前谱面没有与本次游玩匹配的难度');
+  return { base, score, level, metadata, resources };
+}
+
 /** GET /api/maiscore/{scoreId}/record expects one play, never an aggregate best score. */
 export async function loadReplay(source: string | ReplayRequest, signal?: AbortSignal): Promise<ReplayEvent[]> {
   let url: string;
