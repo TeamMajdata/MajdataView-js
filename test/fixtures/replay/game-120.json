@@ -1,0 +1,17 @@
+{
+  "levelHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "notes": [
+    {"kind": "tap", "time": 2.5, "grade": 7, "combo": 1, "dxScore": 3},
+    {"kind": "tap", "time": 3, "grade": 7, "combo": 2, "dxScore": 6},
+    {"kind": "tap", "time": 3.4416666, "grade": 10, "combo": 3, "dxScore": 7},
+    {"kind": "tap", "time": 4.15, "grade": 0, "combo": 0, "dxScore": 7},
+    {"kind": "hold", "time": 5.5, "grade": 7, "headGrade": 7, "combo": 1, "dxScore": 10},
+    {"kind": "touch", "time": 6.016667, "grade": 7, "combo": 2, "dxScore": 13},
+    {"kind": "star", "time": 6.5, "grade": 7, "combo": 3, "dxScore": 16},
+    {"kind": "slide", "time": 8.025, "grade": 7, "slideProgress": [{"time": 7.133333333333334, "hidden": 4}, {"time": 7.183333333333334, "hidden": 5}, {"time": 7.325, "hidden": 7}, {"time": 7.4, "hidden": 10}, {"time": 7.575, "hidden": 12}, {"time": 7.633333333333334, "hidden": 13}, {"time": 7.783333333333333, "hidden": 16}, {"time": 7.85, "hidden": 19}], "combo": 4, "dxScore": 19},
+    {"kind": "star", "time": 8.5, "grade": 7, "combo": 5, "dxScore": 22},
+    {"kind": "slide", "time": 10.025, "grade": 7, "slideProgress": [{"time": 9.125, "hidden": 2}, {"time": 9.375, "hidden": 4}, {"time": 9.683333333333334, "hidden": 7}, {"time": 9.841666666666667, "hidden": 11}], "combo": 6, "dxScore": 25},
+    {"kind": "touchHold", "time": 11.5, "grade": 7, "headGrade": 7, "combo": 7, "dxScore": 28},
+    {"kind": "tap", "time": 12.125, "grade": 1, "combo": 8, "dxScore": 28}
+  ]
+}

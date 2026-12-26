@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { chart, replay } from '../../example/replay';
 import { checkOnlinePlay, checkPlay, compareTrace } from '../../scripts/replay-check';
 import { decodeReplay } from '../../src/core/replay';
+import reference120 from '../fixtures/replay/game-120.json';
 
 const id = '123456789abcdef012345678';
 const score = {
@@ -12,6 +13,18 @@ const info = {
   levelHashes: [null, score.levelHash], resources: { maidata: { url: '/maidata.txt' }, track: { url: '/track.mp3' } },
 };
 afterEach(() => vi.unstubAllGlobals());
+
+it('matches Game at 120 Hz and catches timing drift even when the final score matches', () => {
+  // Frozen C# results for the synthetic example, indexed in chart order.
+  const sampled = checkPlay(score, 0, chart, decodeReplay(replay), 120);
+  expect(sampled.report.scoreMatched).toBe(true);
+  expect(compareTrace(sampled.trace, reference120).first).toBeNull();
+  const eventOnly = checkPlay(score, 0, chart, decodeReplay(replay));
+  expect(eventOnly.report.scoreMatched).toBe(true);
+  expect(compareTrace(eventOnly.trace, reference120).different).toMatchObject({
+    grade: 0, combo: 0, dxScore: 0, slideProgress: 2,
+  });
+});
 
 it('compares a single play, loads only IO and chart text, and omits player information', async () => {
   const request = vi.fn()
