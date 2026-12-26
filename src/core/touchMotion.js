@@ -55,12 +55,17 @@ function holdBorderKey(skin, note, released) {
   return skin.touchhold_border ? 'touchhold_border' : 'touchholdborder';
 }
 
-// The board visits entries in reverse appearance order. When both pools
-// register on the same update, NoteManager visits Touch before TouchHold.
+// Sprites are sorted by note timing. Occupancy follows the order the fans
+// first appeared, with Touch registered before TouchHold on the same update.
 function register(queue, entry) {
   let pos = 0;
-  if (entry.n.kind === 'touchHold') {
-    while (queue[pos]?.from === entry.from && queue[pos]?.n.kind === 'touch') pos++;
+  while (pos < queue.length) {
+    const other = queue[pos];
+    const order = entry.registered - other.registered ||
+      Number(entry.n.kind === 'touchHold') - Number(other.n.kind === 'touchHold') ||
+      entry.index - other.index;
+    if (order < 0) break;
+    pos++;
   }
   if (pos >= 3) return;
   for (let i = Math.min(2, queue.length); i > pos; i--) queue[i] = queue[i - 1];

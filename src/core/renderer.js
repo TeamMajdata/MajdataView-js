@@ -8,10 +8,12 @@ import { addJudgeFallbacks } from './effects.js';
 import { createHanabiRays } from './hanabi.js';
 import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
 import { sensorPoint } from './geometry.js';
-import { displayIndex, hanabiTimeline, lowerBound, upperBound, scoreTimeline, scoreAt } from './timeline.js';
+import {
+  displayIndex, gameFrameRate, hanabiTimeline, judgementTime, lowerBound, upperBound, scoreTimeline, scoreAt,
+} from './timeline.js';
 import {
   guideAlpha, guidePose, hiddenArrows, slideFadeComplete, slideFadeIn, slideProgress,
-  slideResultAlpha, slideResultBrightness, slideResultTexture,
+  slideResultAlpha, slideResultBrightness, slideResultPriority, slideResultTexture,
 } from './slideMotion.js';
 
 async function loadSkin(skinBase) {
@@ -132,6 +134,12 @@ const MAX_PIXELS = 1440;
 
 const COUNTER_KINDS = ['Tap', 'Hold', 'Slide', 'Touch', 'Break'];
 
+// NoteLoader assigns depth while walking chart times, before HS determines
+// when an object enters its pool. Folded slide heads follow ordinary taps.
+const loadOrder = (a, b) => a.n.time - b.n.time ||
+  Number(a.n.kind === 'star') - Number(b.n.kind === 'star') || a.index - b.index;
+const resultOrder = (a, b) => slideResultPriority(a.n.judgement?.grade) - slideResultPriority(b.n.judgement?.grade);
+
 /**
  * 物量统计：每行一个名称和一个数值。行只在第一次建出来，之后只改数值的文字，
  * 免得每打一个音符都重建 DOM
@@ -205,6 +213,7 @@ export class Board {
       this.holdBorders, this.touchBorders, this.touches, this.effects, this.judges,
     ];
     this.visible = [];
+    this.slideResults = [];
     this.fireLayer = new Container();
     this.root.addChildAt(this.fireLayer, 1);
     this.rays = createHanabiRays(skin.firework_new);
@@ -245,7 +254,7 @@ export class Board {
   setChart(chart, settings) {
     this.chart = chart;
     this.settings = settings;
-    this.index = displayIndex(chart.notes, settings);
+    this.index = displayIndex(chart.notes, settings, gameFrameRate(chart));
     this.eachLinks = bindEachLines(chart.notes);
     this.fires = hanabiTimeline(chart.notes);
     this.scores = scoreTimeline(chart.notes);
@@ -277,19 +286,27 @@ export class Board {
         }
       }
       visibleNotes = visible.length;
-      // Play 里同一层先出现的 note 在前面（SortOrder 递减），所以从后出现的开始画。
-      // Slide 跟着 Play 的 SlideSortOrder：Modern（默认）同样是旧的在上；Classic 是新的在上，单独按出现顺序画
+      // Modern 让较早的音符显示在上层。Classic 仅反转轨道的绘制顺序。
+      visible.sort(loadOrder);
+      const results = this.slideResults;
+      results.length = 0;
       const classic = this.settings.SlideClassic;
       for (let i = visible.length - 1; i >= 0; i--) {
         const e = visible[i];
         const n = e.n;
         if (n.kind === 'slide') {
-          if (!classic) this.slide(n, time, e.speed);
+          if (time >= judgementTime(n)) results.push(e);
+          else if (!classic) this.slide(n, time, e.speed);
         } else if (n.kind.startsWith('touch')) this.touch(n, time, slots, e);
         else this.laneNote(n, time, e.speed, e);
       }
       drawTouchBorders(this, slots);
-      if (classic) for (const e of visible) if (e.n.kind === 'slide') this.slide(e.n, time, e.speed);
+      if (classic) for (const e of visible) {
+        if (e.n.kind === 'slide' && time < judgementTime(e.n)) this.slide(e.n, time, e.speed);
+      }
+      // SlideOK separates simultaneous labels into grade bands. Within a
+      // band the stable sort keeps the same priority as the loaded slide.
+      for (const e of results.sort(resultOrder)) this.slide(e.n, time, e.speed);
       if (this.feedback && !this.hideNotes) drawReplayInputs(this.effects, this.feedback, time);
       const count = upperBound(this.scores, time, (entry) => entry.time);
       const combo = this.scores[count - 1]?.score.combo ?? 0;
@@ -331,7 +348,7 @@ export class Board {
   }
   slide(n, time, speed) {
     const path = n.slidePath;
-    const tail = time - (n.judgement?.time ?? n.end);
+    const tail = time - judgementTime(n);
     if (tail >= 0) {
       const alpha = slideResultAlpha(tail);
       if (!alpha) return;

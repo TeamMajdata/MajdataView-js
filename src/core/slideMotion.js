@@ -167,6 +167,12 @@ export function slideResultBrightness(age) {
   return 0.9 + 0.7 * smooth(t <= 1 ? t : 2 - t);
 }
 
+// SlideOK.PlayResult puts lower grades in front of higher grades.
+export function slideResultPriority(grade = 7) {
+  const rank = Math.abs(grade - 7);
+  return rank === 0 ? 0 : rank <= 2 ? 1 : rank <= 5 ? 2 : rank === 6 ? 3 : 4;
+}
+
 export function slideResultTexture(style, grade, skin) {
   const base = 'just_' + style;
   const side = grade < 7 ? '_late_' : '_fast_';

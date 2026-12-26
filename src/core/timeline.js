@@ -1,4 +1,5 @@
 import { createScoreAccumulator, replayAccuracy } from './replayScore';
+import { firstSample } from './replay';
 
 export const channels = {
   answer: 'Answer',
@@ -22,7 +23,7 @@ export const channels = {
 const FRAME = 1 / 60;
 
 const CLOCK_COUNT = 4;
-const judgementTime = (n) => n.judgement?.time ?? n.end;
+export const judgementTime = (n) => n.judgement?.time ?? n.end;
 // A recording with no known frame rate must stay on its exact input times.
 export const gameFrameRate = (chart) => chart?.replay ? chart.replay.frameRate : chart?.autoplayFrameRate;
 const hit = (grade = 7) => grade > 0 && grade < 14;
@@ -197,8 +198,8 @@ export function holdSpan(time, note, speed,
 
 // Overlapping long notes survive a seek. The prefix maximum allows skipping
 // completed intervals even when their end times differ from their start order.
-export function displayIndex(notes, settings) {
-  const entries = notes.map((n) => {
+export function displayIndex(notes, settings, fps) {
+  const entries = notes.map((n, index) => {
     const speed = noteSpeed(settings.NoteSpeed / 10) * n.speed;
     // A negative HS scrolls the note backwards: it comes from outside the judgment
     // ring, so the lead is measured with the magnitude of the speed either way.
@@ -206,14 +207,20 @@ export function displayIndex(notes, settings) {
     // Reverse taps are already at full scale on the pool's first update.
     // Include the pre-spawn interval even on a seek directly into that frame.
     let lead = (4.8 + 1 / 0.265 - 1.225) / absSpeed;
-    if (n.kind.startsWith('touch'))
+    let registered;
+    if (n.kind.startsWith('touch')) {
       lead = touchDuration(f32(settings.TouchSpeed / 10) * f32(Math.abs(n.speed)));
-    else if (speed < 0 && (n.kind === 'tap' || n.kind === 'star'))
+      // TouchDrop registers only after the first positive opacity update.
+      // An early head press can start its feedback before the fans appear.
+      registered = fps && Number.isFinite(lead)
+        ? firstSample(n.time - lead, fps, (at) => f32(at - f32(n.time)) > -lead)
+        : n.time - lead;
+    } else if (speed < 0 && (n.kind === 'tap' || n.kind === 'star'))
       lead = Math.max(lead, 0.15) + 0.15;
     const time = judgementTime(n);
-    const from = Math.min(n.time - lead, n.judgement?.headTime ?? time, time);
+    const from = Math.min(n.time - lead, registered ?? time, n.judgement?.headTime ?? time, time);
     const to = time + EFFECT_DURATION;
-    return { n, speed, from, to, effectUntil: to, textUntil: to };
+    return { n, index, speed, from, to, registered, effectUntil: to, textUntil: to };
   });
   // Game keeps separate hit and text animators per lane, Touch and TouchHold sensor.
   // Replaying a miss replaces the text, but an earlier burst can keep expanding.
@@ -224,13 +231,14 @@ export function displayIndex(notes, settings) {
     const slot = n.kind.startsWith('touch')
       ? n.kind + n.area + (n.area === 'C' ? '' : n.lane)
       : n.lane;
+    const pool = updateOrder[n.kind], order = n.judgement?.order ?? entry.index;
     if (n.kind === 'hold' && !n.mine && hit(n.judgement?.headGrade)) {
-      resets.push({ time: n.judgement?.headTime ?? n.time, slot });
+      resets.push({ time: n.judgement?.headTime ?? n.time, slot, pool, order });
     }
-    resets.push({ time: judgementTime(n), slot, entry });
+    resets.push({ time: judgementTime(n), slot, pool, order, entry });
   }
   const effects = new Map(), texts = new Map();
-  for (const { time, slot, entry } of resets.sort((a, b) => a.time - b.time)) {
+  for (const { time, slot, entry } of resets.sort(reportOrder)) {
     if (entry) {
       const previous = texts.get(slot);
       if (previous) previous.textUntil = Math.min(previous.textUntil, time);
@@ -251,13 +259,15 @@ export function displayIndex(notes, settings) {
 // All firework notes trigger the same scene object, including simultaneous hits.
 export function hanabiTimeline(notes) {
   return notes.filter((n) => n.firework && hit(n.judgement?.grade) && (n.kind === 'touch' || n.kind === 'touchHold'))
-    .map((n) => ({ time: judgementTime(n), area: n.area, lane: n.lane }))
-    .sort((a, b) => a.time - b.time);
+    .map((n, i) => ({ n, time: judgementTime(n), pool: updateOrder[n.kind], order: n.judgement?.order ?? i }))
+    .sort(reportOrder)
+    .map(({ n, time }) => ({ time, area: n.area, lane: n.lane }));
 }
 
 // NoteManager.OnPreUpdate visits pools in this order. In particular a break star
 // uses the tap pool and TouchHold resolves after Touch despite counting as Hold.
 const updateOrder = { tap: 0, star: 0, hold: 1, slide: 2, touch: 3, touchHold: 4 };
+const reportOrder = (a, b) => a.time - b.time || a.pool - b.pool || a.order - b.order;
 
 // Each entry stores a prefix count, so backwards seeks cost only a binary search.
 export function scoreTimeline(notes) {
@@ -280,7 +290,7 @@ export function scoreTimeline(notes) {
               ? 3
               : 0,
     }))
-    .sort((a, b) => a.time - b.time || a.pool - b.pool || a.order - b.order)
+    .sort(reportOrder)
     .map((entry) => {
       counts[entry.category]++;
       return { index: entry.index, time: entry.time, counts: [...counts], score: add(entry.category, entry.grade) };
