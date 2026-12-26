@@ -222,3 +222,11 @@ describe('replay audio', () => {
     ]);
   });
 });
+
+it('preserves recorded contacts before the first clock and after the last judgement', () => {
+  const notes = [tap(3)];
+  const replay = { events: [{ time: -1, state: 1 }, { time: 5, state: 0 }] };
+  expect(chartStart({ notes, firstBpm: 120, replay })).toBe(-1);
+  expect(chartDuration({ notes, replay })).toBe(5);
+  expect(chartDuration({ notes, replay: { events: [{ time: 5, state: 1 }] } })).toBeCloseTo(5.35);
+});

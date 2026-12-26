@@ -28,8 +28,10 @@ const hit = (grade = 7) => grade > 0 && grade < 14;
 // Leave room for the longest Break and Hanabi clips, even on a late replay judgement.
 const EFFECT_DURATION = 48 / 60;
 export function chartDuration(chart) {
+  const lastInput = chart.replay?.events.at(-1);
+  const inputEnd = lastInput ? lastInput.time + (lastInput.state ? 21 / 60 : 0) : 0;
   return chart.notes.reduce((end, n) =>
-    Math.max(end, Math.max(n.end, judgementTime(n)) + (n.firework ? 1.4 : EFFECT_DURATION)), 0);
+    Math.max(end, Math.max(n.end, judgementTime(n)) + (n.firework ? 1.4 : EFFECT_DURATION)), Math.max(0, inputEnd));
 }
 
 // 和 Play 的 AnswerSoundSchedule 一样：谱面开头按第一个 BPM 响四下 clock。
@@ -41,9 +43,9 @@ export function clockTimes(chart) {
   return Array.from({ length: CLOCK_COUNT }, (_, i) => (early ? -(CLOCK_COUNT - i) : i) * interval);
 }
 
-/** 播放从哪里开始：有提前的 clock 时从第一下 clock 开始，否则从 0 */
+/** 保留音乐起点前的预备拍和回放输入。 */
 export function chartStart(chart) {
-  return Math.min(0, ...clockTimes(chart));
+  return Math.min(0, chart.replay?.events[0]?.time ?? 0, ...clockTimes(chart));
 }
 
 export function soundEvents(chart) {
