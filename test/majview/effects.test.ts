@@ -152,7 +152,8 @@ describe('Game judgment effects', () => {
       expect(atlas.sprites[key + '_on' as keyof typeof atlas.sprites]).toEqual(atlas.sprites[key]);
     }
     const short = { ...tap, kind: 'hold', end: 1.02, judgement: { time: 1.15, grade: 0, held: [] } };
-    const calls = render(short, 1.14).notes.draw.mock.calls;
+    const [end, ...calls] = render(short, 1.14).notes.draw.mock.calls;
+    expect(end[0]).toBe('hold_end');
     expect(calls[0][0]).toBe('holdTop');
     expect(calls[1][5]).toBeCloseTo(24 / 84);
     expect(render(short, 1.15).judges.draw.mock.calls[0][0]).toBe('judge_text_miss');

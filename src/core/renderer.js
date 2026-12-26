@@ -1,14 +1,16 @@
-import { NOTE_APPEAR_RATE, exTint, shine, variant } from './noteStyle.js';
+import { NOTE_APPEAR_RATE, shine, variant } from './noteStyle.js';
+import { bindEachLines, drawLaneNote } from './laneMotion.js';
+import { createShineMesh, setSpriteFrame } from './spriteMaterial.js';
 import { Application, Assets, Container, Graphics, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js';
 import animations from './generated/effects.json' with { type: 'json' };
 import { addJudgeFallbacks, drawHoldEffect, drawJudgement, heldAt } from './effects.js';
 import { createHanabiRays } from './hanabi.js';
 import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
-import { clamp, laneAngle, lanePoint, sensorPoint } from './geometry.js';
-import { displayIndex, hanabiTimeline, holdSpan, lowerBound, upperBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
+import { clamp, sensorPoint } from './geometry.js';
+import { displayIndex, hanabiTimeline, lowerBound, upperBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
 import {
   guideAlpha, guidePose, hiddenArrows, slideFadeIn, slideProgress,
-  slideResultAlpha, slideResultBrightness, slideResultTexture, starSpin,
+  slideResultAlpha, slideResultBrightness, slideResultTexture,
 } from './slideMotion.js';
 
 async function loadSkin(skinBase) {
@@ -65,20 +67,38 @@ class Layer {
     this.container = new Container();
     parent.addChild(this.container);
     this.used = 0;
+    this.spareSprites = [];
+    this.spareMeshes = [];
+    this.container.once('destroyed', () => {
+      for (const item of this.spareSprites) item.destroy();
+      for (const item of this.spareMeshes) item.destroy();
+    });
     // 上一帧用了多少个精灵（诊断用）
     this.lastUsed = 0;
   }
-  draw(key, x, y, rotation = 0, sx = 1, sy = sx, alpha = 1, tint = 0xffffff, blend = 'normal') {
+  draw(key, x, y, rotation = 0, sx = 1, sy = sx, alpha = 1, tint = 0xffffff, blend = 'normal', gain, lift = 0) {
     const texture = this.skin[key];
     if (!texture || alpha <= 0) return;
-    let sprite = this.container.children[this.used++];
+    const slot = this.used++;
+    let sprite = this.container.children[slot];
+    const shine = gain != null;
+    // Preserve the original draw order when a Hold switches material, or a
+    // seek replaces a batchable Sprite with a shaded mesh in the same slot.
+    if (sprite && !!sprite.isShine !== shine) {
+      this.container.removeChildAt(slot);
+      (shine ? this.spareSprites : this.spareMeshes).push(sprite);
+      sprite = null;
+    }
     if (!sprite) {
-      if (this.geometries) sprite = new Mesh({ geometry: this.geometries[key], texture });
+      if (shine) {
+        sprite = this.spareMeshes.pop() ?? createShineMesh(texture);
+        sprite.isShine = true;
+      } else if (this.geometries) sprite = new Mesh({ geometry: this.geometries[key], texture });
       else {
-        sprite = new Sprite();
+        sprite = this.spareSprites.pop() ?? new Sprite();
         sprite.anchor.set(0.5);
       }
-      this.container.addChild(sprite);
+      this.container.addChildAt(sprite, slot);
     }
     if (sprite.mask) {
       sprite.progressMask.visible = false;
@@ -86,13 +106,20 @@ class Layer {
     }
     sprite.tint = tint;
     sprite.blendMode = blend;
-    if (this.geometries) sprite.geometry = this.geometries[key];
-    sprite.texture = texture;
-    sprite.position.set(x, y);
-    sprite.scale.set(sx, sy);
-    sprite.rotation = rotation;
     sprite.alpha = alpha;
-    sprite.visible = true;
+    if (shine) {
+      const tone = sprite.shader.resources.noteUniforms.uniforms.uTone;
+      tone[0] = gain;
+      tone[1] = lift;
+      setSpriteFrame(sprite, texture, x, y, rotation, sx, sy);
+    } else {
+      if (this.geometries) sprite.geometry = this.geometries[key];
+      sprite.texture = texture;
+      sprite.position.set(x, y);
+      sprite.scale.set(sx, sy);
+      sprite.rotation = rotation;
+      sprite.visible = true;
+    }
     return sprite;
   }
   finish() {
@@ -165,6 +192,7 @@ export class Board {
     this.stars = new Layer(this.root, skin);
     this.slideOk = new Layer(this.root, skin);
     this.lines = new Layer(this.root, skin, skin.rings);
+    this.eachLines = new Layer(this.root, skin, skin.rings);
     this.notes = new Layer(this.root, skin);
     this.holdBorders = new Layer(this.root, skin);
     this.touches = new Layer(this.root, skin);
@@ -174,7 +202,7 @@ export class Board {
       const { source } = Texture.from(canvas, true);
       return (y, height) => new Texture({ source, frame: new Rectangle(0, y, canvas.width, height) });
     });
-    this.layers = [this.base, this.trails, this.stars, this.slideOk, this.lines, this.notes, this.holdBorders, this.touches, this.effects, this.judges];
+    this.layers = [this.base, this.trails, this.stars, this.slideOk, this.lines, this.eachLines, this.notes, this.holdBorders, this.touches, this.effects, this.judges];
     this.visible = [];
     this.fireLayer = new Container();
     this.root.addChildAt(this.fireLayer, 1);
@@ -219,6 +247,7 @@ export class Board {
     this.chart = chart;
     this.settings = settings;
     this.index = displayIndex(chart.notes, settings);
+    this.eachLinks = bindEachLines(chart.notes);
     this.fires = hanabiTimeline(chart.notes);
     this.scores = scoreTimeline(chart.notes);
     this.feedback = chart.replay ? replayFeedback(chart.replay, chart.notes) : null;
@@ -295,105 +324,7 @@ export class Board {
     }
   }
   laneNote(n, time, speed, entry) {
-    const elapsed = time - n.time,
-      angle = laneAngle(n.lane);
-    if (time >= (n.judgement?.time ?? n.end)) {
-      drawJudgement(this, n, lanePoint(n.lane), time, entry);
-      return;
-    }
-    // Play TapDrop / HoldDrop：destScale = 距离 × NoteAppearRate + (1 − NoteAppearRate × 1.225)，距离以 100px 为 1 个单位
-    // A hold with a negative HS is drawn forwards, so it fades in from the center with |speed|;
-    // a tap keeps the signed speed and comes from outside the ring.
-    const scroll = n.kind === 'hold' ? Math.abs(speed) : speed;
-    const dist = 480 + elapsed * scroll * 100,
-      scale = clamp((dist / 100) * NOTE_APPEAR_RATE + 1 - NOTE_APPEAR_RATE * 1.225);
-    if (!scale) return;
-    // HoldDrop.OnUpdate keeps the body between the head and the tail distance, with the head
-    // stopped at the judgment ring; a tap keeps running (a negative HS brings it from outside).
-    const span = n.kind === 'hold' ? holdSpan(time, n, speed) : null;
-    if (span && time > n.end) {
-      // A short hold can still be waiting for its head judgment after the tail arrives.
-      span.head = span.tail;
-      span.size = 140;
-    }
-    const r = span ? span.head : Math.max(122.5, dist),
-      p = lanePoint(n.lane, r),
-      style = variant(n);
-    if (scale > 0.3) {
-      // Play SkinManager：星星的引导线是蓝色的 Slide 线，each / break 和 tap 一样
-      const line = n.mine ? 'mine' : n.brk ? 'break' : n.each ? 'each' : n.kind === 'star' ? 'starline' : 'normal';
-      this.lines.draw(line, 0, 0, angle, r / 480);
-      if (n.link)
-        this.lines.draw('eachline' + n.link.length, 0, 0, ((n.link.lane - 1) * Math.PI) / 4, r / 480);
-    }
-    if (n.kind === 'hold') {
-      const t = span.tail;
-      const mid = lanePoint(n.lane, (r + t) / 2),
-        // HoldDrop sizes the sliced body as `distance - holdDistance + 1.4`; a hold with a
-        // negative HS is drawn forwards, so the size is always positive here.
-        length = span.size;
-      const held = heldAt(n, time);
-      const body = !n.mine && time >= n.time + 6 / 60 && n.end > n.time + 18 / 60;
-      const base = 'hold' + style;
-      const state = held ? base + '_on' : 'hold_off';
-      const key = body && this.skin.holdSlices[state] ? state : base;
-      const drawBody = (key, tint = 0xffffff, alpha = 1, blend = 'normal') => {
-        // Keep end caps round while the distance between head and tail changes.
-        const parts = this.skin.holdSlices[key];
-        if (!parts) return;
-        const cap = Math.min(58, length / 2),
-          middle = (length - 2 * cap) * scale;
-        const point = (offset) => lanePoint(n.lane, (r + t) / 2 + offset);
-        const headPoint = point((middle + cap * scale) / 2),
-          footPoint = point(-(middle + cap * scale) / 2);
-        this.notes.draw(key + 'Top', headPoint.x, headPoint.y, angle, scale, (scale * cap) / 58, alpha, tint, blend);
-        this.notes.draw(key + 'Middle', mid.x, mid.y, angle, scale, middle / parts.middle, alpha, tint, blend);
-        this.notes.draw(key + 'Bottom', footPoint.x, footPoint.y, angle, scale, (scale * cap) / 58, alpha, tint, blend);
-      };
-      // HoldShineShader uses _Time.x (seconds / 20) and the absolute sine,
-      // whereas an unpressed break keeps its regular shine.
-      const brightness = body && held ? 0.95 + Math.abs(Math.sin(time * 12.5)) * 0.5 : 1;
-      drawBody(key, Math.round(Math.min(1, brightness) * 255) * 0x010101);
-      if (brightness > 1) drawBody(key, 0xffffff, brightness - 1, 'add');
-      else if (!body && n.brk) drawBody(key, 0xffffff, shine(elapsed), 'add');
-      if (n.ex) drawBody('hold_ex', exTint(n));
-      if (span.endVisible) {
-        const end = lanePoint(n.lane, t - 1.75);
-        this.notes.draw(
-          n.mine ? 'hold_mine_end' : n.brk ? 'hold_break_end' : n.each ? 'hold_each_end' : 'hold_end',
-          end.x,
-          end.y,
-          angle,
-          scale,
-        );
-      }
-      if (held) drawHoldEffect(this.effects, p, elapsed, n.judgement?.headGrade);
-      return;
-    }
-    const star = n.kind === 'star' || n.star;
-    const key = star ? 'star' : 'tap';
-    const suffix = n.double
-      ? style === '_break_mine'
-        ? '_break_double_mine'
-        : style === '_mine'
-          ? '_double_mine'
-          : style + '_double'
-      : style;
-    const rotation = angle + (n.kind === 'star' || n.rotate ? starSpin(n, elapsed, speed, NOTE_APPEAR_RATE) : 0);
-    this.notes.draw(key + suffix, p.x, p.y, rotation, scale);
-    if (n.brk)
-      this.notes.draw(key + suffix, p.x, p.y, rotation, scale, scale, shine(elapsed), 0xffffff, 'add');
-    if (n.ex)
-      this.notes.draw(
-        key + (n.double ? '_ex_double' : '_ex'),
-        p.x,
-        p.y,
-        rotation,
-        scale,
-        scale,
-        1,
-        exTint(n),
-      );
+    drawLaneNote(this, n, time, speed, entry);
   }
   touch(n, time, slots, entry) {
     const p = sensorPoint(n.area, n.lane),
@@ -564,7 +495,7 @@ export class Board {
 function addHoldSlices(skin) {
   skin.holdSlices = {};
   for (const key of Object.keys(skin).filter((k) =>
-    /^hold(?:_(?:each|break))?(?:_on|_mine)?$|^hold_(?:ex|off)$/.test(k),
+    /^hold(?:_(?:each|break))?(?:_mine)?(?:_on)?$|^hold_(?:ex|off)$/.test(k),
   )) {
     const tex = skin[key],
       trim = tex.trim,
