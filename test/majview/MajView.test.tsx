@@ -187,3 +187,14 @@ it('loads a single mmfcapi play and only re-requests when its identity changes',
   expect(onReplayError).toHaveBeenCalledWith(expect.objectContaining({ status: 404 }));
   expect(container.querySelector('.majview-replay')).toBeNull();
 });
+
+it('keeps an external stop command pending while the replay loads', async () => {
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal('fetch', () => new Promise<Response>((done) => { resolve = done; }));
+  await act(async () => root.render(
+    <MajView {...props} replayUrl="/play" seekTo={{ seconds: 0.6, key: 2 }} command={{ type: 'stop', key: 3 }} />,
+  ));
+  await act(async () => resolve(Response.json({ records: replay })));
+  expect(board.render).toHaveBeenCalledWith(0.6);
+  expect(board.render).toHaveBeenLastCalledWith(-2);
+});

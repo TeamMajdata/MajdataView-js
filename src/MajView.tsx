@@ -993,12 +993,13 @@ function Player({
   const playOrRewindRef = useRef<() => void | Promise<void>>(() => {});
   const handledCommand = useRef<number | null>(null);
   useEffect(() => {
-    if (!command || handledCommand.current === command.key) return;
+    // Loading a remote replay can outlive the render that delivered the command.
+    if (!command || !chartRef.current || handledCommand.current === command.key) return;
     handledCommand.current = command.key;
     if (command.type === 'playPause') void togglePlayRef.current();
     else if (command.type === 'playOrRewind') void playOrRewindRef.current();
     else stopRef.current();
-  }, [command]);
+  }, [command, chart]);
 
   // 把播放状态报给页面，页面据此切换 ▶ / ⏸
   useEffect(() => {
@@ -1674,10 +1675,8 @@ function Player({
         <div ref={boardHostRef} className="majview-board" />
         {(status !== 'ready' || error.track) && (
           <div className="majview-message" role="status">
-            {error.track ? t('TrackFailed') : error.replay
-              ? `${t('ReplayFailed')} ${error.detail ?? ''}`
-              : status === 'error'
-              ? `${t('LoadFailed')} ${error.detail ?? ''}`
+            {error.track ? t('TrackFailed') : status === 'error'
+              ? `${t(error.replay ? 'ReplayFailed' : 'LoadFailed')} ${error.detail ?? ''}`
               : status === 'buffering' ? t('LoadingTrack') : t('Loading')}
           </div>
         )}
