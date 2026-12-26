@@ -870,8 +870,8 @@ export function parseChart(text) {
 // after or between standard marks, e.g. 1^2Q9K4-7[1:1].
 const slideMarkPattern = /(pp|qq|V|[-^<>vpqszw]|[ABCPQ0-9]*K)([1-8])([1-8])?(?:\[([^\]]+)\])?/y;
 
-// Keep the written segment times for chart consumers. In Game the guide star
-// travels the whole connected path on one clock, even with separate brackets.
+// Keep the written times of connected segments. In Game the guide star
+// travels the whole playable path on one clock, even with separate brackets.
 // `startTime` is when the slide starts moving (the star head waits before that).
 function slideSegments(slide, bpm, totalTime, startTime) {
   const raw = slide.raw;
@@ -887,13 +887,14 @@ function slideSegments(slide, bpm, totalTime, startTime) {
     const mark = match[1];
     const via = match[3] ? Number(match[2]) : undefined;
     const to = Number(match[3] ?? match[2]);
-    segments.push({
-      shape: slideShape(from, mark, to, via),
-      mark,
-      to,
-      from,
-      bracket: match[4],
-    });
+    const shape = slideShape(from, mark, to, via);
+    // IsSingleSlideCode routes a leading K endpoint immediately followed
+    // by '[' to CreateExtendSlide. It uses just that geometry for the
+    // entire duration MajSimai read, even if more segments follow it.
+    if (index === 0 && mark.endsWith('K') && match[4] !== undefined) {
+      return [{ shape, mark, to, start: startTime, end: startTime + totalTime }];
+    }
+    segments.push({ shape, mark, to, from, bracket: match[4] });
     from = to;
     index = slideMarkPattern.lastIndex;
   }

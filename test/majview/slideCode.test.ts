@@ -112,9 +112,29 @@ describe('Slide Code in the Game scene', () => {
     expect(continuous.slidePath.code).toEqual(connected.slidePath.code);
     expect(continuous.slidePath.bars[14].x).not.toBeCloseTo(connected.slidePath.bars[14].x);
     expect(slide('1^2^3Q9K4').slidePath).toMatchObject({ code: '1Q9A2Q9A3Q9K4', stars: { length: 25 } });
-    const [first, last] = compile('1Q9K3[8:1]-7[4:1]').notes[1].segments;
+    const [first, last] = compile('1-3[8:1]Q9K7[4:1]').notes[1].segments;
     expect(first.end).toBe(last.start);
     expect(last.end).toBeCloseTo(1.25);
+  });
+
+  it('uses a bracketed leading Slide Code for the full duration read by MajSimai', () => {
+    const [head, path] = compile('1Q9K3[8:1]-7[4:1]').notes;
+    expect(path.segments).toMatchObject([{ mark: 'Q9K', to: 3, start: 0.5, end: 1.25 }]);
+    expect(path.slidePath).toMatchObject({ code: '1Q9K3', bars: { length: 15 } });
+    expect(head).toMatchObject({ spinLength: 16, spinPeriod: 0.75 });
+    expect(compile('1Q9K4[8:1]-7').notes[1].slidePath.bars).toHaveLength(23);
+    expect(compile('1Q9K3-7[8:1]').notes[1].slidePath).toMatchObject({ code: '1Q9A3K7', bars: { length: 34 } });
+  });
+
+  it.each([
+    ['5CP2249K6', 2, 126], ['1Q3CQ29K7', 3, 83], ['2P9A3Q9A5P9K8', 4, 110],
+    ['4P9A1Q9A1P9K3', 7, 134], ['3P798K4', 8, 100],
+  ] as const)('matches Game arrows and sensor areas on %s with a timed suffix', (code, lane, bars) => {
+    const path = compile(`${code}[16:9]-${lane}[16:4]`).notes[1];
+    const single = compile(`${code}[16:13]`).notes[1];
+    expect(path.slidePath.bars).toHaveLength(bars);
+    expect(path.slidePath).toEqual(single.slidePath);
+    expect(path.end).toBe(single.end);
   });
 
   it('replays the alternative B and C sensors of the triangular path', () => {
@@ -134,7 +154,7 @@ describe('Slide Code in the Game scene', () => {
     expect(result.slideProgress?.at(-1)?.hidden).toBe(32);
   });
 
-  it.each(['1Q09K5', '1P9B3K3', '1Q9K4[8:1]-7', '1Q9K4w8', '1B0K5'])('rejects %s and keeps unaffected notes', (path) => {
+  it.each(['1Q09K5', '1P9B3K3', '1Q9K4w8', '1B0K5'])('rejects %s and keeps unaffected notes', (path) => {
     const text = path.includes('[') ? path : path + '[8:1]';
     const { notes, warnings } = compile(text + ',3');
     expect(warnings[0].token).toBe(text);
