@@ -16,6 +16,7 @@ const atlasPath = join(skin, 'atlas.json');
 const atlas = JSON.parse(readFileSync(atlasPath, 'utf8'));
 const page = atlas.sprites.judge_text_perfect?.[0] ?? atlas.pages;
 const images = [];
+const aliases = [];
 
 async function include(directory, match, names = {}) {
   for (const file of readdirSync(directory).sort()) {
@@ -25,6 +26,14 @@ async function include(directory, match, names = {}) {
     const key = names[name] ?? name;
     const { data, info: { width, height } } = await sharp(join(directory, file))
       .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    // The default hold and hold_on textures currently match. Keep the two
+    // skin keys independent so a future skin can supply distinct states.
+    delete atlas.sprites[key];
+    const duplicate = images.find((item) => item.width === width && item.height === height && data.equals(item.data));
+    if (duplicate) {
+      aliases.push([key, duplicate.key]);
+      continue;
+    }
     // Keep the full dimensions and exact centre even for the asymmetric SlideOK images.
     let l = width, t = height, r = 0, b = 0;
     for (let y = 0; y < height; y++) {
@@ -43,7 +52,7 @@ async function include(directory, match, names = {}) {
 
 await include(join(source, 'JudgeTextSkins'), /^judge_text_(?:perfect|great|good|miss|break_\d+(?:_shine)?)$/);
 await include(join(source, 'SlideOKSkins'), /^(?:just|miss|toofast)_(?:str|curv|wifi)_/);
-await include(join(source, 'HoldSkins'), /^hold(?:_break|_each)?_(?:on|off)$/);
+await include(join(source, 'HoldSkins'), /^hold(?:_(?:break|each))?(?:_on)?$|^hold_(?:off|ex)$/);
 await include(join(source, 'TouchHoldSkins'), /^touchhold_(?:break_)?(?:[0-3]|border|off)$/);
 await include(join(assets, 'Sprites'), /^Circle$/, { Circle: 'feedback_circle' });
 await include(join(assets, 'Sprites/Game/EffectSprites'), /^(?:Hex|Star)(?:_Green|_Pink)?$/, {
@@ -68,6 +77,7 @@ for (const item of images.sort((a, b) => b.h - a.h)) {
   row.x += w + 2;
 }
 const pixels = Buffer.alloc(width * height * 4);
+for (const [key, original] of aliases) atlas.sprites[key] = atlas.sprites[original];
 for (const { key, data, width: srcWidth, w, h, l, t } of images) {
   const [, x, y] = atlas.sprites[key];
   for (let j = 0; j < h; j++) {
@@ -79,4 +89,4 @@ atlas.pages = Math.max(atlas.pages, page + 1);
 await sharp(pixels, { raw: { width, height, channels: 4 } })
   .webp({ lossless: true }).toFile(join(skin, 'atlas-' + page + '.webp'));
 writeFileSync(atlasPath, JSON.stringify(atlas) + '\n');
-console.log(`Packed ${images.length} Game sprites in atlas-${page}.webp (${width}x${height})`);
+console.log(`Packed ${images.length} Game sprites and ${aliases.length} aliases in atlas-${page}.webp (${width}x${height})`);

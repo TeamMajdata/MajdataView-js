@@ -146,11 +146,26 @@ describe('Game judgment effects', () => {
     expect(tail.effects.draw.mock.calls[0][0]).toBe('stareffect_good');
   });
 
+  it('keeps the original hold width across state changes and handles a late short hold head', () => {
+    for (const key of ['hold', 'hold_each', 'hold_break'] as const) {
+      expect(atlas.sprites[key].slice(5, 7)).toEqual([122, 200]);
+      expect(atlas.sprites[key + '_on' as keyof typeof atlas.sprites]).toEqual(atlas.sprites[key]);
+    }
+    const short = { ...tap, kind: 'hold', end: 1.02, judgement: { time: 1.15, grade: 0, held: [] } };
+    const calls = render(short, 1.14).notes.draw.mock.calls;
+    expect(calls[0][0]).toBe('holdTop');
+    expect(calls[1][5]).toBeCloseTo(24 / 84);
+    expect(render(short, 1.15).judges.draw.mock.calls[0][0]).toBe('judge_text_miss');
+    const mine = { ...tap, kind: 'hold', mine: true, end: 2 };
+    expect(render(mine, 1.04).effects.draw).not.toHaveBeenCalled();
+    expect(render(mine, 1.06).effects.draw).toHaveBeenCalledTimes(3);
+  });
+
   it('renders the last firework at the correct sensor and clears it on rewind', () => {
     const touch = { ...tap, area: 'D', kind: 'touch', firework: true };
     const fires = hanabiTimeline([touch, { ...touch, lane: 3, end: 2, time: 2 }]);
     const target = {
-      chart: {}, fires, glows: layer(),
+      chart: {}, fires, glows: layer(), hideNotes: false,
       rays: { visible: false, position: { set: vi.fn() }, scale: { set: vi.fn() },
         shader: { resources: { fireUniforms: { uniforms: { uFire: [0, 0] }, update: vi.fn() } } } },
     };
@@ -158,10 +173,16 @@ describe('Game judgment effects', () => {
     expect(target.rays.visible).toBe(true);
     const p = sensorPoint('D', 3);
     expect(target.rays.position.set).toHaveBeenCalledWith(p.x, p.y);
+    Board.prototype.drawHanabi.call(target, 2 + 6.5 / 60);
+    const next = animations.fire[7].find(([key]) => key === 'firework_new')!;
+    expect(target.rays.scale.set.mock.calls.at(-1)?.[0]).toBeCloseTo(Number(next[4]) / 2);
     Board.prototype.drawHanabi.call(target, 1);
     expect(target.rays.visible).toBe(false);
     expect(target.glows.draw.mock.calls.at(-1)?.[6]).toBe(0.5);
     Board.prototype.drawHanabi.call(target, 0.9);
+    expect(target.rays.visible).toBe(false);
+    target.hideNotes = true;
+    Board.prototype.drawHanabi.call(target, 2.25);
     expect(target.rays.visible).toBe(false);
   });
 

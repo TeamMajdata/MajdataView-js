@@ -341,7 +341,7 @@ export class Board {
         // negative HS is drawn forwards, so the size is always positive here.
         length = span.size;
       const held = heldAt(n, time);
-      const body = !n.mine && elapsed >= 6 / 60 && n.end - n.time > 18 / 60;
+      const body = !n.mine && time >= n.time + 6 / 60 && n.end > n.time + 18 / 60;
       const base = 'hold' + style;
       const state = held ? base + '_on' : 'hold_off';
       const key = body && this.skin.holdSlices[state] ? state : base;
@@ -358,8 +358,12 @@ export class Board {
         this.notes.draw(key + 'Middle', mid.x, mid.y, angle, scale, middle / parts.middle, alpha, tint, blend);
         this.notes.draw(key + 'Bottom', footPoint.x, footPoint.y, angle, scale, (scale * cap) / 58, alpha, tint, blend);
       };
-      drawBody(key);
-      if (body ? held : n.brk) drawBody(key, 0xffffff, shine(elapsed), 'add');
+      // HoldShineShader uses _Time.x (seconds / 20) and the absolute sine,
+      // whereas an unpressed break keeps its regular shine.
+      const brightness = body && held ? 0.95 + Math.abs(Math.sin(time * 12.5)) * 0.5 : 1;
+      drawBody(key, Math.round(Math.min(1, brightness) * 255) * 0x010101);
+      if (brightness > 1) drawBody(key, 0xffffff, brightness - 1, 'add');
+      else if (!body && n.brk) drawBody(key, 0xffffff, shine(elapsed), 'add');
       if (n.ex) drawBody('hold_ex', exTint(n));
       if (span.endVisible) {
         const end = lanePoint(n.lane, t - 1.75);
@@ -451,7 +455,7 @@ export class Board {
       if (held) drawHoldEffect(this.effects, p, time - (n.judgement?.headTime ?? n.time), n.judgement?.headGrade);
       const progress = n.end === n.time ? 1 : clamp(elapsed / (n.end - n.time));
       if (progress > 0) {
-        const released = !held && elapsed >= 15 / 60 && n.end - n.time > 27 / 60;
+        const released = !held && time >= n.time + 15 / 60 && n.end > n.time + 27 / 60;
         let key = n.brk ? 'touchhold_break_border' : 'touchhold_border';
         if (n.mine) key = 'touchhold_break_mine';
         else if (released && this.skin.touchhold_off) key = 'touchhold_off';
@@ -523,15 +527,22 @@ export class Board {
     }
   }
   drawHanabi(time) {
-    const i = this.chart ? upperBound(this.fires, time, (e) => e.time) - 1 : -1;
+    const i = this.chart && !this.hideNotes ? upperBound(this.fires, time, (e) => e.time) - 1 : -1;
     const event = this.fires?.[i];
-    const frame = event && animations.fire[Math.floor((time - event.time) * animations.fps)];
+    const age = event ? (time - event.time) * animations.fps : -1;
+    const index = Math.floor(age), t = age - index;
+    const frame = animations.fire[index], next = animations.fire[index + 1];
     this.rays.visible = false;
-    if (frame) {
+    if (frame && next) {
       const p = sensorPoint(event.area, event.lane);
-      for (const [key, x, y, angle, sx, sy, alpha, tint] of frame) {
+      for (let j = 0; j < frame.length; j++) {
+        const a = frame[j], b = next[j];
+        const [key, x, y] = a;
+        const angle = a[3] + (b[3] - a[3]) * t;
+        const sx = a[4] + (b[4] - a[4]) * t, sy = a[5] + (b[5] - a[5]) * t;
+        const alpha = a[6] + (b[6] - a[6]) * t;
         if (key === 'firework_new') {
-          this.rays.visible = sx > 0 && sy > 0;
+          this.rays.visible = sx > 0 && sy > 0 && alpha > 0;
           this.rays.position.set(p.x + x, p.y + y);
           this.rays.scale.set(sx, sy);
           this.rays.rotation = angle;
@@ -540,7 +551,7 @@ export class Board {
           uniforms.uniforms.uFire[1] = (Math.ceil(time * 2.5) % 5) / 5;
           uniforms.update();
         } else {
-          this.glows.draw(key, p.x + x, p.y + y, angle, sx, sy, alpha, tint);
+          this.glows.draw(key, p.x + x, p.y + y, angle, sx, sy, alpha, a[7]);
         }
       }
     }
@@ -573,6 +584,8 @@ function addHoldSlices(skin) {
     ]) {
       const top = Math.max(origin, trim.y),
         bottom = Math.min(origin + height, trim.y + trim.height);
+      // The default EX overlay has an entirely transparent bottom cap.
+      if (bottom <= top) continue;
       skin[key + name] = new Texture({
         source: tex.source,
         frame: new Rectangle(tex.frame.x, tex.frame.y + top - trim.y, trim.width, bottom - top),

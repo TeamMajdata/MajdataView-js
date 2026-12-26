@@ -5,6 +5,7 @@ import {
 
 // MaimaiColorEffect uses the original sprite UV for both the radial fade and the
 // hue. Only the texture lookup uses packed atlas coordinates. Pixi samples PMA.
+// The Game scene's Hanabi.mat sets saturation to 0.506 and brightness to 0.5.
 const gl = {
   name: 'hanabi',
   fragment: {
@@ -24,7 +25,7 @@ const gl = {
       float hue = ceil(fract(angle * 3.0 + uFire.y) * 5.0) / 5.0;
       vec3 rgb = clamp(abs(mod(hue * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
       rgb = rgb * rgb * (3.0 - 2.0 * rgb);
-      outColor = texel * vec4(mix(vec3(1.0), rgb, 0.545), 1.0) * opacity;
+      outColor = texel * vec4(0.5 * mix(vec3(1.0), rgb, 0.506), 1.0) * opacity;
     `,
   },
 };
@@ -50,7 +51,7 @@ const gpu = {
       let hue = ceil(fract(angle * 3.0 + fire.y) * 5.0) / 5.0;
       let rgb = clamp(abs((hue * 6.0 + vec3<f32>(0.0, 4.0, 2.0)) % 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
       let color = rgb * rgb * (3.0 - 2.0 * rgb);
-      outColor = texel * vec4<f32>(mix(vec3<f32>(1.0), color, 0.545), 1.0) * opacity;
+      outColor = texel * vec4<f32>(0.5 * mix(vec3<f32>(1.0), color, 0.506), 1.0) * opacity;
     `,
   },
 };
