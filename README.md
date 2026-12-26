@@ -99,6 +99,17 @@ pnpm replay:check "$PLAY_ID" --fps 120 --record record.json --reference game.jso
 - 服务端没有逐音符结算数据。提供独立的 `--reference` 后，`comparison` 才会逐项核对判定、长条头判、结算时间、消箭、连击和 DX 分数。时间容差为 20 微秒，`first` 是第一个不一致的谱面音符下标，从 0 开始。退出码 0 表示所选检查通过，1 表示有差异或编谱警告，2 表示读取或参数错误。
 - 参考格式见 [Game 120 Hz 样本](test/fixtures/replay/game-120.json)。该样本使用 [示例的合成输入](example/replay.ts) 和隔离运行的 MajdataPlay C# 判定与计分代码，难度哈希为测试占位值。`notes` 按编谱顺序排列，每项的 `time` 是结算秒，`combo` 和 `dxScore` 是该次结算后的累计值。`slideProgress` 记录每次消箭的秒数和累计隐藏数量。
 
+### 离线逐帧回归
+
+运行 `pnpm exec vitest run test/majview/replayGameFrames.test.ts` 可重放[固定合成谱](test/fixtures/replay/game-suite.json)。这份测试不依赖服务器或音乐文件。它使用 Unity 6000.3.17f1 中 MajdataPlay `72f365c26` 的 PlayMode `GameplayRig` 实测值，覆盖 120 Hz 下的 11,732 帧、408 个音符和 1,454 条输入。
+
+- `inputs` 按顺序存放毫秒、输入区和状态。Game 按歌曲时间接收点击，每帧读取最终按住状态。测试使用桌面默认 Modern 判定和 7.5 流速。
+- `results` 按实际结算顺序记录帧号、种类、键位或触区和等级，长条另含头判帧和头判等级。折叠滑轨的一次多份结算按份数展开。
+- `counters` 记录变化帧、已判数、连击、最大连击、累计 DX 分，以及按面板精度放大的 FiNALE 和 DELUXE 达成率。累计 DX 分等于已判数乘以 3 加上 Game 记录的负扣分。
+- `slides` 按轨道记录变化帧、已消箭头数和可见箭头数。结束时已消数记为 `-1`。淡入末帧的提前接触可能让一部分箭头重新可见，WiFi 的末两根则在分支完成后的下一帧消失。
+
+开头为 Slide Code 且首个 `K` 终点后紧接时长时，Game 只使用该终点之前的路径，移动时长取整条音符的总时长。例如 `1Q9K3[8:1]-7[4:1]` 在 3 号键结束，`1Q9K3-7[8:1]` 沿连接路径到达 7 号键。播放器沿用这一规则。
+
 ## 接口约定
 
 | 入口 | 内容 |

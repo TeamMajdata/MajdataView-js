@@ -84,7 +84,8 @@ describe('score timeline', () => {
     const { notes } = withReplay(chart, inputs);
     const scores = scoreTimeline(notes);
     // Game frame 373 visits the slow Miss before the first path's LateGood.
-    expect(scores.map((e) => [e.index, e.time, e.score.combo])).toEqual([[1, 373 / 120, 0], [0, 373 / 120, 1]]);
+    expect(scores.map((e: { index: number; time: number; score: { combo: number } }) =>
+      [e.index, e.time, e.score.combo])).toEqual([[1, 373 / 120, 0], [0, 373 / 120, 1]]);
   });
 
   it('counts a folded slide in one burst before a simultaneous miss on another path', () => {
