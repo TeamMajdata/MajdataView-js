@@ -1,5 +1,6 @@
 import paths from './generated/paths.json' with { type: 'json' };
 import { slideCode } from './slideCode.js';
+import { magnitude, slideAcos, slideAtan2, slideUnit } from './slideMath.js';
 
 const eighth = Math.PI / 4;
 export const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
@@ -18,19 +19,21 @@ export function sensorPoint(area, lane) {
 // so that rounding at transitions does not move an arrow by a whole step.
 const radius = 4.8;
 const spacing = radius * Math.PI / 32;
-const verticalLimit = Math.sin(Math.PI / 8);
-const middleRadius = radius * Math.cos(3 * Math.PI / 8);
-const sideRatio = Math.cos(Math.PI / 8) / 2;
+const middleRadius = radius * slideUnit(3 * Math.PI / 8).x;
+const sideRatio = slideUnit(Math.PI / 8).x / 2;
 const sideRadius = radius * sideRatio;
 const origin = { x: 0, y: 0 };
 const upper = (lane) => [7, 8, 1, 2].includes(lane);
 const pixels = ({ x, y, angle }) => ({ x: x * 100, y: y * 100, angle });
-const polar = (center, r, angle) => ({ x: center.x + r * Math.cos(angle), y: center.y + r * Math.sin(angle) });
+function polar(center, r, angle) {
+  const { x, y } = slideUnit(angle);
+  return { x: center.x + r * x, y: center.y + r * y };
+}
 const node = (id, r = radius) => polar(origin, r, Math.PI * (id / 4 - 5 / 8));
 
 function line(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
-  return { a, b, length: Math.hypot(dx, dy), direction: Math.atan2(dy, dx) };
+  return { a, b, length: magnitude(dx, dy), direction: slideAtan2(dy, dx) };
 }
 
 function arc(center, r, angle, sweep) {
@@ -46,37 +49,15 @@ function sample(part, t) {
   if (part.center) {
     const angle = part.angle + t * part.sweep;
     const direction = angle + Math.sign(part.sweep) * Math.PI / 2;
-    // Resolve nearly vertical vectors against the vertical axis. On a
-    // U-turn two adjacent samples can describe the same point to float
-    // precision, so a last-bit difference can change the chord direction.
-    const x = Math.cos(angle);
-    const y = Math.abs(x) < verticalLimit ? Math.cos(angle - Math.PI / 2) : Math.sin(angle);
-    return { x: part.center.x + part.r * x, y: part.center.y + part.r * y, angle: direction - Math.PI };
+    return { ...polar(part.center, part.r, angle), angle: direction - Math.PI };
   }
   const { a, b } = part;
   return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), angle: part.direction - Math.PI };
 }
 
-function phase(p, center, innerRadius = 0) {
-  const x = p.x - center.x, y = p.y - center.y;
-  // At a transfer into the outer ring the circle centres are one key
-  // apart. Resolve near-diagonal directions relative to 45 degrees so the
-  // last smooth step lands on the same side of the joint as in Game.
-  const ax = Math.abs(x), ay = Math.abs(y);
-  if (innerRadius && x > 2 * ay) return Math.asin(y / innerRadius);
-  if (center !== origin && ax * 2 > ay && ay * 2 > ax) {
-    const offset = Math.atan(2 * ay / (ay + ax) - 1);
-    return Math.sign(y) * (x >= 0 ? eighth + offset : 3 * eighth - offset);
-  }
-  // Keep the sign of zero for a horizontal chord through C. Unity's
-  // coordinate system has the opposite y direction.
-  if (x >= 0 || center !== origin) return -Math.atan2(center.y - p.y, x);
-  // Reduce left-side ring angles against their nearest axis. A last-bit
-  // difference at an exact key changes whether a force-aligned joint has an arrow.
-  if (Math.abs(y) > Math.abs(x)) return Math.sign(y) * (Math.PI / 2 - Math.atan(x / Math.abs(y)));
-  return Math.atan(y / x) + (y < 0 ? -Math.PI : Math.PI);
-}
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// Negate Unity's phase after evaluating it to preserve signed zero at C.
+const phase = (p, center) => -slideAtan2(center.y - p.y, p.x - center.x);
+const distance = (a, b) => magnitude(a.x - b.x, a.y - b.y);
 const turn = 2 * Math.PI;
 // Preserve both endpoints of the principal interval, as IEEERemainder does.
 const wrapAngle = (angle) => Math.abs(angle) <= Math.PI ? angle : angle - turn * Math.round(angle / turn);
@@ -93,32 +74,17 @@ function tangent(p, orbit, sign) {
   const d = distance(p, orbit.center);
   if (Math.abs(d - orbit.r) < 0.1) return null;
   if (d < orbit.r) throw Error('Slide Code node inside orbit ' + orbit.id);
-  // Use the half-angle to avoid subtracting two nearly equal squares.
-  const cos = orbit.r / d;
-  const delta = 2 * Math.atan2(Math.sqrt(1 - cos), Math.sqrt(1 + cos));
-  const angle = p.x >= orbit.center.x
-    ? -Math.atan2(orbit.center.y - p.y, p.x - orbit.center.x)
-    : phase(p, orbit.center);
-  return wrapAngle(angle + sign * delta);
-}
-
-// At the left edge, reduce the sine around ±π, retaining the low part
-// lost when π is represented as a double. It matters when a later transfer
-// adjusts the step to end exactly at the next arc.
-function tangentPoint({ center, r }, angle) {
-  if (Math.abs(angle) < 3 * eighth) return polar(center, r, angle);
-  const d = Math.PI - Math.abs(angle);
-  const sine = Math.sign(angle) * (Math.sin(d) + Math.cos(d) * Math.sin(Math.PI));
-  return { x: center.x + r * Math.cos(angle), y: center.y + r * sine };
+  return wrapAngle(phase(p, orbit.center) + sign * slideAcos(orbit.r / d));
 }
 
 // The transfer circle is internally tangent to both a side circle and the
 // rim. Its centre is on the radius one key beyond the side circle's centre.
 const rimGap = 1 - sideRatio;
-const separation = (rimGap ** 2 + sideRatio ** 2 - 2 * rimGap * sideRatio * Math.cos(eighth)) /
-  (2 * rimGap - 2 * sideRatio * Math.cos(eighth));
+const keyCos = slideUnit(eighth).x;
+const separation = (rimGap ** 2 + sideRatio ** 2 - 2 * rimGap * sideRatio * keyCos) /
+  (2 * rimGap - 2 * sideRatio * keyCos);
 const transferDistance = radius - radius * (sideRatio + separation);
-const transferAngle = Math.acos((separation ** 2 + sideRatio ** 2 - (rimGap - separation) ** 2) /
+const transferAngle = slideAcos((separation ** 2 + sideRatio ** 2 - (rimGap - separation) ** 2) /
   (2 * sideRatio * separation));
 
 function pathParts(code) {
@@ -133,7 +99,7 @@ function pathParts(code) {
   function arcTo(circle, end, skipZero = false) {
     const { center, sign } = circle;
     const r = distance(point, center);
-    let start = phase(point, center, circle.id < 9 ? r : 0);
+    let start = phase(point, center);
     end = wrapAngle(end);
     const delta = end - start;
     // Equal tangent points normally imply one full loop, e.g. 5q8 or 8p5.
@@ -168,12 +134,14 @@ function pathParts(code) {
       const diff = distance(point, a.center) - b.r;
       let angle;
       if (Math.abs(diff) < 0.0001) {
-        angle = Math.atan2(-a.sign * dx, a.sign * dy);
+        // Multiplication by ±i in Complex yields +0 on the negative real
+        // axis. Taking the phase of -0 would select the opposite end of π.
+        angle = -slideAtan2(a.sign * dx || 0, a.sign * dy);
       } else {
         const sign = diff > 0 ? -1 : 1;
-        const cos = Math.abs(diff) / Math.hypot(dx, dy);
-        const start = Math.atan2(-sign * dy, -sign * dx);
-        angle = wrapAngle(start + a.sign * sign * Math.acos(cos));
+        const cos = Math.abs(diff) / magnitude(dx, dy);
+        const start = slideAtan2(-sign * dy, -sign * dx);
+        angle = wrapAngle(start + a.sign * sign * slideAcos(cos));
       }
       arcTo(a, angle);
       lineTo(polar(b.center, b.r, angle));
@@ -187,13 +155,13 @@ function pathParts(code) {
       if (orbit) transfer(orbit, next);
       else {
         const angle = tangent(point, next, next.sign);
-        if (angle !== null) lineTo(tangentPoint(next, angle));
+        if (angle !== null) lineTo(polar(next.center, next.r, angle));
         else if (id === 9 && parts.length) parts.at(-1).forceAlign = true;
       }
       orbit = next;
     } else {
       // B nodes lie inside the touch notes. K is a final A node.
-      const target = command === 'C' ? origin : node(id, command === 'B' ? middleRadius / Math.cos(Math.PI / 8) : radius);
+      const target = command === 'C' ? origin : node(id, command === 'B' ? middleRadius / (2 * sideRatio) : radius);
       if (orbit) {
         const angle = tangent(target, { ...orbit, r: distance(point, orbit.center) }, -orbit.sign);
         arcTo(orbit, angle ?? phase(target, orbit.center));
@@ -253,7 +221,10 @@ function regularShape(code, end) {
     const p = sample(part, (t - offset) / (fractions[index] - offset));
     if (part.center) {
       // SlideDataBuilder orients curved arrows along the preceding chord.
-      p.angle = Math.atan2(p.y - prev.y, p.x - prev.x) - Math.PI;
+      // Exact overlaps have no direction. Keep the incoming pose instead
+      // of propagating a NaN rotation into the guide interpolation.
+      const dx = p.x - prev.x, dy = p.y - prev.y;
+      p.angle = dx || dy ? slideAtan2(dy, dx) - Math.PI : prev.angle;
     }
     bars.push({ ...pixels(p), distance: distance * 100 });
     prev = p;

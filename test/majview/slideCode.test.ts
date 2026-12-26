@@ -43,6 +43,8 @@ describe('Slide Code in the Game scene', () => {
     ['4P89K1', 74, 266.86571, -398.97707, -5.644568, 0.048798878],
     ['4P891K5', 99, -190.26363, 329.59194, -1.628479, 0.029244138],
     ['7P939K1', 75, 266.67371, -399.10541, -5.645049, 0.04822877],
+    ['6P5CP59K7', 82, -400.39835, -264.72847, -0.937526, 0.044799775],
+    ['5CP2249K6', 125, -470.77694, 93.64336, -1.718058, 0.029241066],
   ] as const)('keeps the guide aligned after the outer transfer in %s', (code, i, x, y, angle, slideConst) => {
     const path = slide(code).slidePath;
     const pose = path.stars[i];
@@ -56,6 +58,8 @@ describe('Slide Code in the Game scene', () => {
   it.each([
     ['7Q9A1P9K7', 16, -5.76403934],
     ['7Q9A8P9K7', 8, -Math.PI / 4],
+    ['2P9A7Q9A7P9K1', 88, -1.190290],
+    ['2P9A2Q9A3P9K7', 72, -3.605240],
   ] as const)('uses the direction of the returning chord in %s', (code, i, angle) => {
     const { stars } = slide(code).slidePath;
     expect(stars[i].x).toBeCloseTo(stars[i - 1].x, 8);
@@ -63,8 +67,29 @@ describe('Slide Code in the Game scene', () => {
     expect(stars[i].angle).toBeCloseTo(angle, 5);
   });
 
+  it('keeps the incoming angle when a return chord has exactly zero length', () => {
+    const { stars } = slide('5P9A2Q9A2P9K4').slidePath;
+    const { x, y, angle } = stars[87];
+    expect(Number.isFinite(angle)).toBe(true);
+    expect(stars[88]).toMatchObject({ x, y, angle });
+  });
+
+  // Unity Play Mode, SlideDataBuilder's generated sensor areas. A tiny
+  // change at an earlier transfer can shift an unrelated later crossing.
+  it.each([
+    ['3P9A4Q9A6P9K1', 111, 10, 79, 83],
+    ['1P76969K1', 152, 14, 102, 104],
+    ['5P11969K5', 174, 13, 81, 85],
+    ['8Q48959K4', 174, 15, 100, 102],
+  ] as const)('preserves the in-flight arrow counts after multiple transfers in %s', (code, count, area, on, finish) => {
+    const path = slide(code).slidePath;
+    expect(path.bars).toHaveLength(count);
+    expect(path.queues[0][area]).toMatchObject({ on, finish });
+  });
+
   it.each([
     ['1Q9A7Q9K2', 71, 74], ['1Q69K4', 75, 77], ['2P59K3', 36, 39], ['6Q69K4', 78, 81],
+    ['2Q9A1P9K7', 71, 74], ['3P9A4Q9K6', 71, 74],
   ] as const)('preserves the raw terminal count without adding a visible endpoint in %s', (code, count, finish) => {
     const path = slide(code).slidePath;
     expect(path.bars).toHaveLength(count);
