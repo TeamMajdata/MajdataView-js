@@ -61,6 +61,26 @@ export function frameAtOrAfter(time: number, fps: number): number {
   return frame / fps < time ? frame + 1 : frame;
 }
 
+/** First sampled time satisfying a monotone Game comparison on the single-precision clock. */
+export function firstSample(near: number, fps: number, reached: (seconds: number) => boolean): number {
+  const frame = frameAtOrAfter(near, fps);
+  // Float rounding or a strict inequality can move the transition to either
+  // side of the nominal frame. Bracket it without replaying empty frames.
+  let lo = frame - 1, hi = frame;
+  for (let span = 1; ; span *= 2) {
+    if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi)) throw Error('回放判定时间超出可采样范围');
+    if (!reached(Math.fround(lo / fps)) && reached(Math.fround(hi / fps))) break;
+    lo = frame - span;
+    hi = frame + span;
+  }
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (reached(Math.fround(mid / fps))) hi = mid;
+    else lo = mid;
+  }
+  return hi / fps;
+}
+
 const RECORD_SIZE = 6;
 const MAX_RECORDS = Math.floor(1024 * 1024 / RECORD_SIZE);
 const sensorBase: Record<string, number> = { A: 0, B: 8, C: 16, D: 17, E: 25 };

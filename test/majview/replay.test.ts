@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeReplay, frameAtOrAfter, indexReplay, loadReplay, sensorId, type ReplayData } from '../../src/core/replay';
+import { decodeReplay, firstSample, frameAtOrAfter, indexReplay, loadReplay, sensorId, type ReplayData } from '../../src/core/replay';
 
 const press = { version: 1, inputId: 128, state: 1, timestampMs: 1000 };
 const release = { ...press, timestampMs: 1050, state: 0 };
@@ -7,6 +7,16 @@ const packed = [0x81, 128, 0xe8, 3, 0, 0, 1, 128, 0x1a, 4, 0, 0];
 const decoded = [{ inputId: 128, state: 1, time: 1 }, { inputId: 128, state: 0, time: 1.05 }];
 
 describe('mmfcapi GameIORecord / MajdataPlay IORecorder v1', () => {
+  it('locates strict and inclusive sample boundaries on the Game clock', () => {
+    const target = Math.fround(30.1);
+    expect(firstSample(30.1, 120, (t) => t >= target)).toBe(30.1);
+    expect(firstSample(30.1, 120, (t) => t > target)).toBe(3613 / 120);
+    expect(firstSample(60, 120, (t) => t >= 59)).toBe(59);
+    expect(firstSample(60, 120, (t) => t >= 61)).toBe(61);
+    expect(() => firstSample(Infinity, 120, () => false)).toThrow('时间');
+    expect(() => firstSample(1, 120, () => false)).toThrow('时间');
+  });
+
   it('samples exact frame boundaries without shifting the recorded click times', () => {
     for (const rate of [59.94, 60, 120, 144, 240, 1000]) {
       for (const frame of [-123, -1, 0, 1, 31, 1103, 29191]) {
