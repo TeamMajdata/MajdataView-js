@@ -197,15 +197,27 @@ describe('replay audio', () => {
     ]);
   });
 
-  it('gates touch risers on held spans and suppresses a missed firework', () => {
+  it('keeps a successful TouchHold riser until the tail even if the body is released early', () => {
     const events = soundEvents({ notes: [
-      { kind: 'touchHold', time: 1, end: 4, judgement: { time: 4, grade: 1, held: [
-        { start: 1.05, end: 1.55 }, { start: 3.5, end: 4 },
+      { kind: 'touchHold', time: 1, end: 2.45, judgement: {
+        time: 2.45, grade: 1, headGrade: 7, headTime: 1, held: [{ start: 1, end: 1.5 }],
+      } },
+    ] });
+    const risers = events.filter((e) => e.name === 'touchHold_riser');
+    expect(risers).toHaveLength(1);
+    expect(risers[0].time).toBe(1);
+    expect(risers[0].length).toBeCloseTo(1.45);
+  });
+
+  it('gates recovered touch risers on held spans and suppresses a missed firework', () => {
+    const events = soundEvents({ notes: [
+      { kind: 'touchHold', time: 1, end: 4, judgement: { time: 4, grade: 1, headGrade: 0, held: [
+        { start: 1.5, end: 2 }, { start: 3.5, end: 4 },
       ] } },
       { kind: 'touch', time: 3, end: 3, firework: true, judgement: { grade: 0, time: 3.3 } },
     ] });
     expect(events.filter((e) => e.name !== 'answer')).toEqual([
-      { time: 1.05, name: 'touchHold_riser', length: 0.5 },
+      { time: 1.5, name: 'touchHold_riser', length: 0.5 },
       { time: 3.5, name: 'touchHold_riser', length: 0.5 },
       { time: 4, name: 'tap_good', length: 0 },
     ]);
