@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { indexReplay, type ReplayEvent } from '../../src/core/replay';
+import { addReleaseFrames } from '../../src/core/replayNoteFrames';
 import { judgeNotes } from '../../src/core/replayNotes';
 import { compileChart } from '../../src/core/simai.js';
 
@@ -11,6 +12,10 @@ const down = (inputId: number, time = 1): ReplayEvent => ({ inputId, time, state
 const up = (inputId: number, time: number): ReplayEvent => ({ inputId, time, state: 0 });
 const play = (notes: Parameters<typeof judgeNotes>[0], ...events: ReplayEvent[]) => {
   const results = judgeNotes(notes, indexReplay(events));
+  return notes.map((n) => results.get(n)!);
+};
+const sampled = (fps: number, notes: Parameters<typeof judgeNotes>[0], ...events: ReplayEvent[]) => {
+  const results = judgeNotes(notes, indexReplay(events, fps));
   return notes.map((n) => results.get(n)!);
 };
 
@@ -192,5 +197,88 @@ describe('Game mines', () => {
     expect(play([lane], down(0, 0.7))[0]).toMatchObject({ time: 1.05, grade: 0 });
     expect(play([center], down(16, 2.4))[0]).toMatchObject({ time: 2.4, grade: 0, held: [{ start: 1, end: 2.4 }] });
     expect(play([lane])[0]).toMatchObject({ time: 2.3, grade: 7, held: [{ start: 1.05, end: 2.3 }] });
+  });
+});
+
+// Reference cases from the Game OnPreUpdate / End methods driven with a
+// fixed-rate clock and IORecorder press times. Returned times stay in seconds.
+describe('sampled Game updates', () => {
+  it('uses physical click time for the grade and the update time for the result', () => {
+    expect(sampled(60, [tap(1, 0)], down(128, -0.017))[0]).toMatchObject({ grade: 8, time: -1 / 60 });
+    expect(sampled(59.94, [tap()], down(128))[0]).toMatchObject({ grade: 7, time: 60 / 59.94 });
+    // TooLateCheck runs before the press is read. The same click fits at 1 kHz.
+    const late = (fps: number) => sampled(fps, [tap(1, 1.007)], down(128, 1.155))[0];
+    expect(late(120)).toMatchObject({ time: 139 / 120, grade: 0 });
+    expect(late(1000)).toMatchObject({ time: 1.155, grade: 1 });
+  });
+
+  it('tries all button presses before the A sensor within a frame', () => {
+    const notes = [tap(), touch('A', 1)];
+    const events = [down(0, 1.001), down(128, 1.008)];
+    expect(sampled(120, notes, ...events).map((r) => r.grade)).toEqual([7, 7]);
+    expect(play(notes, ...events).map((r) => r.grade)).toEqual([7, 0]);
+    // A click outside the mapped window is consumed, allowing the second contact.
+    const [result] = sampled(120, [tap(1, 1.004)], down(128, 0.851), up(128, 0.851), down(128, 0.856));
+    expect(result).toMatchObject({ time: 103 / 120, grade: 13 });
+  });
+
+  it('settles simultaneous hits in the order of recycled note pool slots', () => {
+    const notes = [tap(1, 0), tap(2, 0), tap(3, 2), tap(4, 2)];
+    const results = sampled(120, notes, down(128, 0), down(129, 0), down(130, 2), down(131, 2));
+    expect(results.map((r) => r.order)).toEqual([0, 1, 3, 2]);
+  });
+
+  it('allows a mine avoidance to advance the queue before a pending hold head', () => {
+    const notes = [touchHold('A', 1, 2), touch('A', 1, 1.05), { ...touch('A', 1, 1.1), mine: true }];
+    const [long, short, mine] = sampled(120, notes, down(0, 1.2), up(0, 1.22));
+    expect(mine).toMatchObject({ grade: 7, order: 0 });
+    expect(short).toMatchObject({ grade: 6, order: 1, time: 1.2 });
+    expect(long).toMatchObject({ grade: 0, headGrade: 0, time: 2 });
+  });
+
+  it('uses the next update for earlier group members, where a timeout can win', () => {
+    const notes = [touch('B', 1), touch('B', 2), touch('B', 3)];
+    const group = (time: number) => sampled(120, notes, down(9, 1.225), down(10, time));
+    expect(group(1.283)[0]).toMatchObject({ time: 155 / 120, grade: 1 });
+    expect(group(1.296).map((j) => j.grade)).toEqual([0, 3, 1]);
+  });
+
+  it('rechecks body group membership as earlier slots end', () => {
+    const notes = [touchHold(), touchHold('B', 2), touchHold('B', 3, 2)];
+    const [center, second, third] = sampled(120, notes, down(16), down(10));
+    expect([center.grade, second.grade, third.grade]).toEqual([7, 6, 7]);
+    expect(second).toMatchObject({ headTime: 121 / 120, held: [{ start: 121 / 120, end: 2.05 }] });
+  });
+
+  it('samples every scored body frame and gives releases the Game feedback grace period', () => {
+    const press = [down(128), up(128, 1.77)];
+    expect(play([hold()], ...press)[0].grade).toBe(6);
+    for (const [fps, last] of [[60, 110], [120, 218], [240, 434], [1000, 1804]]) {
+      expect(sampled(fps, [hold()], ...press)[0]).toMatchObject({
+        headTime: 1, headGrade: 7, grade: 3, time: 2.3, held: [{ start: (fps + 1) / fps, end: last / fps }],
+      });
+    }
+    const [result] = sampled(120, [hold()], down(128), up(128, 1.4), down(0, 1.44), up(0, 1.7), down(0, 1.77));
+    expect(result.held).toEqual([{ start: 121 / 120, end: 209 / 120 }, { start: 213 / 120, end: 2.3 }]);
+  });
+
+  it('jumps across long empty ranges and rejects unsafe frame indices', () => {
+    const [first, second] = sampled(1000, [hold(3600), tap(2, 1e6)], down(129, 1e6));
+    expect(first).toMatchObject({ grade: 0, time: 3600 });
+    expect(second).toMatchObject({ grade: 7, time: 1e6 });
+    expect(() => sampled(1000, [hold(Infinity)])).toThrow();
+    expect(() => sampled(1000, [tap(1, Number.MAX_SAFE_INTEGER)])).toThrow();
+  });
+
+  it('preserves single-precision release time when skipping unchanged frames', () => {
+    for (const fps of [59.94, 60, 120, 240, 1000]) {
+      const step = Math.fround(1 / fps);
+      let direct = 0;
+      for (const count of [1, 3, 27, 91, 512, 10000]) {
+        const skipped = addReleaseFrames(direct, step, count);
+        for (let i = 0; i < count; i++) direct = Math.fround(direct + step);
+        expect(skipped).toBe(direct);
+      }
+    }
   });
 });

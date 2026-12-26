@@ -1,4 +1,5 @@
-import { frameWindow, gameMilliseconds, sensorId, type ReplayInputs, type ReplayJudgement, type ReplayPress } from './replay';
+import { firstSample, frameWindow, gameMilliseconds, sensorId, type ReplayInputs, type ReplayJudgement, type ReplayPress } from './replay';
+import { addReleaseFrames, sampleNoteFrames, type NoteFrame } from './replayNoteFrames';
 import { lowerBound } from './timeline.js';
 
 type Note = {
@@ -83,13 +84,18 @@ function headGrade(n: Note, diff: number) {
   return n.mine ? (grade >= 7 ? 14 : 0) : grade;
 }
 
-function judgeHeads(notes: readonly Note[], inputs: ReplayInputs) {
-  const hits = new Map<Note, ReplayJudgement>();
-  const groups = new Map<Note, { members: Note[]; hits: number }>();
+function headGroups(notes: readonly Note[]) {
+  const groups = new Map<Note, { members: Note[]; hits: number; grade: number; fast: boolean }>();
   for (const members of touchGroups(notes)) {
-    const group = { members, hits: 0 };
+    const group = { members, hits: 0, grade: 0, fast: false };
     for (const n of members) groups.set(n, group);
   }
+  return groups;
+}
+
+function judgeHeads(notes: readonly Note[], inputs: ReplayInputs) {
+  const hits = new Map<Note, ReplayJudgement>();
+  const groups = headGroups(notes);
   const lanes = Array.from({ length: 8 }, (): Note[] => []);
   const sensors = Array.from({ length: 33 }, (): Note[] => []);
   // The next head in each NoteManager queue is at the end for constant-time removal.
@@ -208,6 +214,12 @@ const HOLD_BANDS = [
   [6, 6, 6, 6, 6, 6, 6, 7],
 ];
 
+function holdGrade(head: number, fast: boolean, fraction: number) {
+  const row = fraction >= 1 ? 0 : fraction >= 0.67 ? 1 : fraction >= 0.33 ? 2 : fraction >= 0.05 ? 3 : 4;
+  const rank = HOLD_BANDS[row][Math.abs(7 - head)];
+  return 7 + (fast ? rank : -rank);
+}
+
 function judgeHold(n: Note, head: ReplayJudgement, spans: ReplayPress[]): ReplayJudgement {
   const held: ReplayPress[] = [];
   const from = bodyStart(n), to = bodyEnd(n);
@@ -224,10 +236,7 @@ function judgeHold(n: Note, head: ReplayJudgement, spans: ReplayPress[]): Replay
   if (to > from + EPS) {
     let covered = 0;
     for (const span of held) covered += Math.max(0, Math.min(span.end, to) - Math.max(span.start, from));
-    const fraction = covered / (to - from) + EPS;
-    const row = fraction >= 1 ? 0 : fraction >= 0.67 ? 1 : fraction >= 0.33 ? 2 : fraction >= 0.05 ? 3 : 4;
-    const rank = HOLD_BANDS[row][Math.abs(7 - head.grade)];
-    grade = 7 + (head.time < n.time ? rank : -rank);
+    grade = holdGrade(head.grade, head.time < n.time, covered / (to - from) + EPS);
   }
   return { time: Math.max(n.end, head.time), grade, headTime: head.time, headGrade: head.grade, held };
 }
@@ -255,12 +264,159 @@ function judgeHoldMine(n: Note, head: ReplayJudgement, inputs: ReplayInputs): Re
   return { time, grade, headTime: head.time, headGrade: head.grade, held };
 }
 
+type FrameHead = { time: number; grade: number; fast: boolean; direct: boolean };
+type BodyGroup = { size: number; pressed: number };
+const gameFrames = (count: number) => f32(count * f32(FRAME));
+
+// HoldDrop / TouchHoldDrop check only the middle of the body. Keep the head
+// and the last sampled body state separate: a missed head can still recover.
+function sampledHold(n: Note, fps: number, group?: BodyGroup) {
+  const isTouch = touch(n), target = f32(n.time), length = f32(n.end - n.time);
+  const ignoreHead = gameFrames(isTouch ? 15 : 6), ignoreTail = gameFrames(12);
+  const duration = f32(length - f32(ignoreHead + ignoreTail));
+  const from = f32(target + ignoreHead), to = f32(f32(target + length) - ignoreTail);
+  const open = firstSample(from, fps, (at) => at >= from);
+  const close = firstSample(to, fps, (at) => at > to);
+  const finish = firstSample(n.end, fps, (at) => f32(at - target) >= length);
+  const feedback = firstSample(n.time, fps, (at) => f32(length - f32(at - target)) < length);
+  const step = f32(1 / fps), held: ReplayPress[] = [];
+  let active: number | undefined, headShown = false, registered = false, releasing = false;
+  let state: 'idle' | 'pressed' | 'released' = 'idle';
+  let released = 0, pending = 0;
+
+  function stop(time: number) {
+    if (active !== undefined && time > active) held.push({ start: active, end: time });
+    active = undefined;
+  }
+  function register(frame: NoteFrame, on: boolean) {
+    if (!group || registered === on) return;
+    registered = on;
+    group.pressed += on ? 1 : -1;
+    frame.wake(); // Group members earlier in the pool see the change next frame.
+  }
+
+  return (frame: NoteFrame, head?: FrameHead): ReplayJudgement | undefined => {
+    const time = frame.time;
+    const on = !!frame.down[sensor(n)] || (!isTouch && !!frame.down[button(n)]);
+    const checking = duration > 0 && time >= open && time < close;
+    if (head?.time === time && head.grade) {
+      register(frame, true);
+      if (n.mine || (isTouch && head.direct)) active ??= time;
+    }
+    if (head?.grade && !headShown && !n.mine && !(isTouch && checking)) {
+      if (time >= feedback) {
+        active ??= time;
+        headShown = true;
+      } else frame.wake(feedback);
+    }
+    if (!n.mine && duration > 0) {
+      frame.wake(open);
+      frame.wake(close);
+      if (releasing) released = addReleaseFrames(released, step, frame.skipped);
+      releasing = false;
+      if (checking) {
+        register(frame, on);
+        if (on || (group && group.pressed * 2 > group.size)) {
+          active ??= time;
+          state = 'pressed';
+          pending = 0;
+        } else if (head && state !== 'released' && pending <= gameFrames(2)) {
+          pending = f32(pending + step);
+          frame.wake();
+        } else {
+          // Longer interruptions count in full, including the initial grace.
+          released = f32(f32(released + pending) + step);
+          pending = 0;
+          if (state !== 'released') stop(time);
+          state = 'released';
+          releasing = true;
+        }
+      }
+    }
+    const collision = n.mine && (on || head?.direct);
+    if (!head || (!collision && time < finish)) {
+      frame.wake(finish);
+      return;
+    }
+    stop(time);
+    if (group) {
+      register(frame, false);
+      group.size--;
+      frame.wake();
+    }
+    let grade = head.grade;
+    if (n.mine) {
+      if (on && grade === 7) grade = 0;
+    } else if (duration > 0) {
+      if (state === 'released' || (state === 'idle' && !grade)) released = f32(released + step);
+      grade = holdGrade(grade, head.fast, f32(f32(duration - released) / duration));
+    }
+    return { time, grade, headGrade: head.grade, headTime: head.time, held };
+  };
+}
+
+function judgeSampled<T extends Note>(notes: T[], inputs: ReplayInputs, fps: number) {
+  const results = new Map<T, ReplayJudgement>();
+  const heads = headGroups(notes);
+  const bodies = new Map<Note, BodyGroup>();
+  for (const members of touchGroups(notes.filter(hold))) {
+    const group = { size: members.length, pressed: 0 };
+    for (const n of members) bodies.set(n, group);
+  }
+  const counts = new Uint32Array(8 + 33), current = new Uint32Array(8 + 33);
+  sampleNoteFrames(notes, inputs.events, fps, (n) => {
+    const isTouch = touch(n), target = f32(n.time), zone = sensor(n);
+    const queue = isTouch ? 8 + zone : zone, index = counts[queue]++;
+    const group = heads.get(n), body = hold(n) ? sampledHold(n, fps, bodies.get(n)) : undefined;
+    const late = isTouch ? TOUCH_WINDOW : TAP_WINDOW;
+    const window = n.mine && !isTouch ? MINE_WINDOW : TAP_WINDOW;
+    const from = f32(target - window), to = f32(target + (isTouch ? late : window));
+    const limit = n.mine ? (isTouch ? 0 : MINE_WINDOW) : late;
+    const timeout = firstSample(target + limit, fps, (at) => f32(at - target) > limit);
+    let head: FrameHead | undefined;
+
+    return (frame) => {
+      const time = frame.time, at = f32(time);
+      if (!head) {
+        // TooLateCheck sees the frame clock before Check sees the physical click.
+        // A mine advances its queue even when an earlier head remains unjudged.
+        if (f32(at - target) > late) head = { time, grade: 0, fast: false, direct: false };
+        else if (group?.grade) head = { time, grade: group.grade, fast: group.fast, direct: false };
+        else if (index <= current[queue] && at >= from && at <= to) {
+          let click = isTouch ? frame.click(zone) : frame.click(button(n), from, to) ?? frame.click(zone, from, to);
+          while (isTouch && click !== undefined && gameMilliseconds(click - target) < -TOUCH_BANDS[0]) {
+            click = frame.click(zone);
+          }
+          if (click !== undefined) {
+            const grade = headGrade(n, f32(click - target)), fast = click < target;
+            head = { time, grade, fast, direct: true };
+            if (group && ++group.hits * 2 > group.members.length) {
+              group.grade = grade;
+              group.fast = fast;
+              frame.wake();
+            }
+          }
+        }
+        if (!head && n.mine && time >= timeout) head = { time, grade: 7, fast: false, direct: false };
+        if (head) current[queue]++;
+        else frame.wake(timeout);
+      }
+      const result = body ? body(frame, head) : head && { time, grade: head.grade };
+      if (!result) return false;
+      results.set(n, { ...result, order: results.size });
+      return true;
+    };
+  });
+  return results;
+}
+
 /** Precompute Game's default modern judgments on the music clock for frame-independent seeking. */
 export function judgeNotes<T extends Note>(notes: readonly T[], inputs: ReplayInputs): Map<T, ReplayJudgement> {
   // NoteLoader.NoteFolding enqueues ordinary notes before spawning the slide heads
   // of the same timing point. Keep chart order within each of those two groups.
   const targets = notes.filter((n) => n.kind !== 'slide')
     .sort((a, b) => a.time - b.time || Number(a.kind === 'star') - Number(b.kind === 'star'));
+  if (inputs.frameRate) return judgeSampled(targets, inputs, inputs.frameRate);
   const heads = judgeHeads(targets, inputs);
   const contacts = new Map<Note, ReplayPress[]>();
   for (const n of targets) {
