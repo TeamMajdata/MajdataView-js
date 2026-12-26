@@ -1,3 +1,5 @@
+import { createScoreAccumulator, replayAccuracy } from './replayScore';
+
 export const channels = {
   answer: 'Answer',
   judge: 'Judge',
@@ -98,16 +100,25 @@ export function sameEvents(a, b) {
   return true;
 }
 
-export function lowerBound(items, value, key) {
+function bound(items, value, key, inclusive) {
   let lo = 0,
     hi = items.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    if (key(items[mid]) < value) lo = mid + 1;
+    const current = key(items[mid]);
+    if (current < value || (inclusive && current === value)) lo = mid + 1;
     else hi = mid;
   }
   return lo;
 }
+export function lowerBound(items, value, key) {
+  return bound(items, value, key, false);
+}
+// Number of events already delivered on this frame, including simultaneous events.
+export function upperBound(items, value, key) {
+  return bound(items, value, key, true);
+}
+
 export const noteSpeed = (setting) => 107.25 / (71.4184491 * (setting + 0.9975) ** -0.985558604);
 export const touchDuration = (speed) => 3.209385682 * speed ** -0.9549621752;
 
@@ -170,12 +181,16 @@ export function hanabiTimeline(notes) {
     .sort((a, b) => a.time - b.time);
 }
 
+const judgementTime = (n) => n.judgement?.time ?? n.end;
+
 // Each entry stores a prefix count, so backwards seeks cost only a binary search.
 export function scoreTimeline(notes) {
   const counts = [0, 0, 0, 0, 0];
+  const add = createScoreAccumulator();
   return notes
     .map((n) => ({
-      time: n.end + (n.kind === 'touch' ? 0.05 : 0),
+      time: judgementTime(n),
+      grade: n.judgement?.grade ?? 7,
       category: n.brk
         ? 4
         : n.kind === 'hold' || n.kind === 'touchHold'
@@ -189,20 +204,18 @@ export function scoreTimeline(notes) {
     .sort((a, b) => a.time - b.time)
     .map((entry) => {
       counts[entry.category]++;
-      return { time: entry.time, counts: [...counts] };
+      return { time: entry.time, counts: [...counts], score: add(entry.category, entry.grade) };
     });
 }
 export function scoreAt(entries, index) {
   const zero = [0, 0, 0, 0, 0];
-  const counts = entries[index - 1]?.counts ?? zero,
-    totals = entries.at(-1)?.counts ?? zero;
-  const weight = (v) => v[0] + 2 * v[1] + 3 * v[2] + v[3] + 5 * v[4];
-  const max = weight(totals),
-    base = max ? (100 * weight(counts)) / max : 0;
+  const { counts = zero, score } = entries[index - 1] ?? {};
+  const totals = entries.at(-1)?.counts ?? zero;
   return {
     counts,
     totals,
-    classic: base + (max ? (20 * counts[4]) / max : 0),
-    deluxe: base + (totals[4] ? counts[4] / totals[4] : 0),
+    combo: score?.combo ?? 0,
+    dxScore: score?.dxScore ?? 0,
+    ...replayAccuracy(score, totals),
   };
 }

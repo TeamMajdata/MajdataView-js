@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { createScoreAccumulator, replayAccuracy } from '../../src/core/replayScore';
+import { scoreAt, scoreTimeline, upperBound } from '../../src/core/timeline.js';
+
+describe('replay scoring (MajdataPlay ObjectCounter)', () => {
+  it.each([
+    [0, 500], [1, 1000], [2, 1500], [3, 500],
+  ])('weights ordinary category %i at every grade', (category, full) => {
+    const fractions = [0, 0.5, 0.8, 0.8, 0.8, 1, 1, 1, 1, 1, 0.8, 0.8, 0.8, 0.5, 0];
+    fractions.forEach((fraction, grade) => {
+      expect(createScoreAccumulator()(category, grade)).toMatchObject({
+        base: full * fraction, classicBonus: 0, deluxeBonus: 0,
+      });
+    });
+  });
+
+  it.each([
+    [7, 104, 101], [8, 102, 100.75], [9, 100, 100.5],
+    [10, 80, 80.4], [11, 60, 60.4], [12, 50, 50.4], [13, 40, 40.3], [14, 0, 0],
+  ])('applies separate FiNALE and DX break bonuses for grade %i and its mirror', (grade, classic, deluxe) => {
+    for (const g of [grade, 14 - grade]) {
+      const score = createScoreAccumulator()(4, g);
+      expect(replayAccuracy(score, [0, 0, 0, 0, 1])).toEqual({ classic, deluxe });
+    }
+  });
+
+  it('keeps combo on Good, resets on Miss and TooFast and preserves snapshots for seeks', () => {
+    const add = createScoreAccumulator();
+    const grades = [7, 9, 3, 13, 0, 7, 14];
+    const history = grades.map((grade) => add(0, grade));
+    expect(history.map((score) => score.combo)).toEqual([1, 2, 3, 4, 0, 1, 0]);
+    expect(history.map((score) => score.dxScore)).toEqual([3, 5, 6, 6, 6, 9, 9]);
+    expect(replayAccuracy(history[1], [7, 0, 0, 0, 0])).toEqual({ classic: 200 / 7, deluxe: 200 / 7 });
+    expect(createScoreAccumulator()(0, 7)).toEqual(history[0]);
+  });
+
+  it('uses full chart totals at every prefix and shares a single DX bonus point across breaks', () => {
+    const add = createScoreAccumulator();
+    const totals = [1, 1, 1, 1, 2];
+    const first = add(4, 7);
+    add(0, 7);
+    add(1, 7);
+    add(2, 7);
+    add(3, 7);
+    const last = add(4, 6);
+    expect(replayAccuracy(first, totals)).toEqual({ classic: 2600 / 85, deluxe: 2500 / 85 + 0.5 });
+    expect(replayAccuracy(last, totals)).toEqual({ classic: 8650 / 85, deluxe: 100.875 });
+    expect(replayAccuracy(undefined, totals)).toEqual({ classic: 0, deluxe: 0 });
+    expect(replayAccuracy(undefined, [0, 0, 0, 0, 0])).toEqual({ classic: 0, deluxe: 0 });
+  });
+
+  it('preserves the last displayed DX digit when a break bonus completes a decimal', () => {
+    const add = createScoreAccumulator();
+    add(4, 2);
+    add(4, 2);
+    expect(replayAccuracy(add(4, 2), [0, 0, 0, 0, 7]).deluxe).toBe(21.6);
+  });
+});
+
+describe('score timeline', () => {
+  it('settles all results at the actual input time and restores combo when seeking backwards', () => {
+    const scores = scoreTimeline([
+      { kind: 'tap', end: 1, judgement: { time: 1.15, grade: 0 } },
+      { kind: 'touch', end: 1.1, judgement: { time: 1, grade: 7 } },
+      { kind: 'star', end: 1.1, judgement: { time: 1, grade: 7 } },
+      { kind: 'slide', end: 2, judgement: { time: 2.1, grade: 7 } },
+    ]);
+    const at = (t: number) => scoreAt(scores, upperBound(scores, t, (e) => e.time));
+    expect(at(0.99)).toMatchObject({ combo: 0, dxScore: 0, deluxe: 0 });
+    expect(at(1.15)).toMatchObject({ combo: 0, dxScore: 6, counts: [2, 0, 0, 1, 0] });
+    expect(at(2.1)).toMatchObject({ combo: 1, dxScore: 9, deluxe: 500 / 6 });
+    expect(at(1)).toMatchObject({ combo: 2, dxScore: 6, counts: [1, 0, 0, 1, 0] });
+  });
+
+  it('keeps automatic previews perfect, including touch notes on the beat', () => {
+    const scores = scoreTimeline([{ kind: 'touch', end: 1 }, { kind: 'hold', brk: true, end: 2 }]);
+    expect(scores[0].time).toBe(1);
+    expect(scoreAt(scores, 2)).toMatchObject({ combo: 2, classic: 310 / 3, deluxe: 101 });
+  });
+});

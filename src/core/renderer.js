@@ -2,7 +2,7 @@ import { Application, Assets, Container, Graphics, Mesh, MeshGeometry, Rectangle
 import animations from './generated/effects.json' with { type: 'json' };
 import { createHanabiRays } from './hanabi.js';
 import { clamp, laneAngle, lanePoint, sensorPoint } from './geometry.js';
-import { displayIndex, hanabiTimeline, holdSpan, lowerBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
+import { displayIndex, hanabiTimeline, holdSpan, lowerBound, upperBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
 
 async function loadSkin(skinBase) {
   const base = new URL(skinBase, document.baseURI);
@@ -279,16 +279,18 @@ export class Board {
         else this.laneNote(n, time, e.speed);
       }
       if (classic) for (const e of visible) if (e.n.kind === 'slide') this.slide(e.n, time, e.speed);
-      const count = lowerBound(this.scores, time, (entry) => entry.time);
-      if (this.combo) this.combo.hidden = !this.settings.Combo || count === 0;
+      const count = upperBound(this.scores, time, (entry) => entry.time);
+      const combo = this.scores[count - 1]?.score.combo ?? 0;
+      if (this.combo) this.combo.hidden = !this.settings.Combo || combo === 0;
       if (count !== this.lastCount) {
-        const { counts, totals, classic, deluxe } = scoreAt(this.scores, count);
-        if (this.comboValue) this.comboValue.textContent = count ? String(count) : '';
+        const { counts, totals, classic, deluxe, dxScore } = scoreAt(this.scores, count);
+        if (this.comboValue) this.comboValue.textContent = combo ? String(combo) : '';
         if (this.counter) writeCounter(this.counter, COUNTER_KINDS.map((name, i) => [name, counts[i] + '/' + totals[i]]));
         if (this.summary) writeCounter(this.summary, [
           ['All', count + '/' + this.scores.length],
-          ['FiNALE', classic.toFixed(2) + '%'],
-          ['DELUXE', deluxe.toFixed(4) + '%'],
+          ['FiNALE', (Math.floor(classic * 100) / 100).toFixed(2) + '%'],
+          ['DELUXE', (Math.floor(deluxe * 10000) / 10000).toFixed(4) + '%'],
+          ...(this.chart.replay ? [['DX Score', String(dxScore)]] : []),
         ]);
         this.lastCount = count;
       }
