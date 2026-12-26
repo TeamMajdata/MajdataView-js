@@ -1,5 +1,6 @@
 import { Application, Assets, Container, Graphics, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js';
 import animations from './generated/effects.json' with { type: 'json' };
+import { addJudgeFallbacks, drawHoldEffect, drawJudgement, heldAt } from './effects.js';
 import { createHanabiRays } from './hanabi.js';
 import { clamp, laneAngle, lanePoint, sensorPoint } from './geometry.js';
 import { displayIndex, hanabiTimeline, holdSpan, lowerBound, upperBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
@@ -53,9 +54,6 @@ async function loadSkin(skinBase) {
 
 // Play 默认的 NoteAppearRate：音符从判定盘中心出现后放大到原尺寸的速度
 export const NOTE_APPEAR_RATE = 0.265;
-
-// Play HoldEffectDisplayer 的 Perfect 颜色 (1, 227/255, 0)
-const HOLD_EFFECT_PERFECT = 0xffe300;
 
 function shine(time) {
   return 0.15 * (1 - Math.cos((time * 2 * Math.PI) / 0.26667));
@@ -184,7 +182,8 @@ export class Board {
     this.holdBorders = new Layer(this.root, skin);
     this.touches = new Layer(this.root, skin);
     this.effects = new Layer(this.root, skin);
-    this.judges = new Layer(this.root, skin, skin.rings);
+    this.judges = new Layer(this.root, skin);
+    this.judgeFallbacks = addJudgeFallbacks(skin, (canvas) => Texture.from(canvas, true));
     this.layers = [this.base, this.trails, this.stars, this.slideOk, this.lines, this.notes, this.holdBorders, this.touches, this.effects, this.judges];
     this.visible = [];
     this.fireLayer = new Container();
@@ -303,12 +302,11 @@ export class Board {
       };
     }
   }
-  laneNote(n, time, speed) {
+  laneNote(n, time, speed, entry) {
     const elapsed = time - n.time,
-      tail = time - n.end,
       angle = laneAngle(n.lane);
-    if (tail > 0) {
-      this.hit(n, lanePoint(n.lane), tail);
+    if (time >= (n.judgement?.time ?? n.end)) {
+      drawJudgement(this, n, lanePoint(n.lane), time, entry);
       return;
     }
     // Play TapDrop / HoldDrop：destScale = 距离 × NoteAppearRate + (1 − NoteAppearRate × 1.225)，距离以 100px 为 1 个单位
@@ -321,6 +319,11 @@ export class Board {
     // HoldDrop.OnUpdate keeps the body between the head and the tail distance, with the head
     // stopped at the judgment ring; a tap keeps running (a negative HS brings it from outside).
     const span = n.kind === 'hold' ? holdSpan(time, n, speed) : null;
+    if (span && time > n.end) {
+      // A short hold can still be waiting for its head judgment after the tail arrives.
+      span.head = span.tail;
+      span.size = 140;
+    }
     const r = span ? span.head : Math.max(122.5, dist),
       p = lanePoint(n.lane, r),
       style = variant(n);
@@ -337,7 +340,11 @@ export class Board {
         // HoldDrop sizes the sliced body as `distance - holdDistance + 1.4`; a hold with a
         // negative HS is drawn forwards, so the size is always positive here.
         length = span.size;
-      const key = 'hold' + style;
+      const held = heldAt(n, time);
+      const body = !n.mine && elapsed >= 6 / 60 && n.end - n.time > 18 / 60;
+      const base = 'hold' + style;
+      const state = held ? base + '_on' : 'hold_off';
+      const key = body && this.skin.holdSlices[state] ? state : base;
       const drawBody = (key, tint = 0xffffff, alpha = 1, blend = 'normal') => {
         // Keep end caps round while the distance between head and tail changes.
         const parts = this.skin.holdSlices[key];
@@ -352,7 +359,7 @@ export class Board {
         this.notes.draw(key + 'Bottom', footPoint.x, footPoint.y, angle, scale, (scale * cap) / 58, alpha, tint, blend);
       };
       drawBody(key);
-      if (n.brk || (elapsed > 0 && !n.mine)) drawBody(key, 0xffffff, shine(elapsed), 'add');
+      if (body ? held : n.brk) drawBody(key, 0xffffff, shine(elapsed), 'add');
       if (n.ex) drawBody('hold_ex', exTint(n));
       if (span.endVisible) {
         const end = lanePoint(n.lane, t - 1.75);
@@ -364,7 +371,7 @@ export class Board {
           scale,
         );
       }
-      if (elapsed > 0 && !n.mine) this.holdEffect(p, elapsed);
+      if (held) drawHoldEffect(this.effects, p, elapsed, n.judgement?.headGrade);
       return;
     }
     const star = n.kind === 'star' || n.star;
@@ -392,12 +399,11 @@ export class Board {
         exTint(n),
       );
   }
-  touch(n, time, slots) {
+  touch(n, time, slots, entry) {
     const p = sensorPoint(n.area, n.lane),
-      elapsed = time - n.time,
-      tail = time - n.end;
-    if (tail > (n.kind === 'touch' ? 0.05 : 0)) {
-      this.hit(n, p, tail);
+      elapsed = time - n.time;
+    if (time >= (n.judgement?.time ?? n.end)) {
+      drawJudgement(this, n, p, time, entry);
       return;
     }
     const duration = touchDuration((this.settings.TouchSpeed / 10) * Math.abs(n.speed));
@@ -409,15 +415,15 @@ export class Board {
     const style = variant(n);
     for (let i = 0; i < 4; i++) {
       const angle = (hold ? Math.PI / 4 : 0) + (i * Math.PI) / 2;
-      const fan = hold
-        ? n.mine
-          ? 'touchhold_mine_' + i
-          : 'touchhold_0' + (n.brk ? i + 1 : 4 - i)
-        : style === '_each'
-          ? 'toucheach_01'
-          : style
-            ? 'touch' + style
-            : 'touch_01';
+      let fan;
+      if (hold) {
+        const key = (n.brk ? 'touchhold_break_' : 'touchhold_') + i;
+        if (n.mine) fan = 'touchhold_mine_' + i;
+        else if (this.skin[key]) fan = key;
+        else fan = 'touchhold_0' + (n.brk ? i + 1 : 4 - i);
+      } else {
+        fan = style === '_each' ? 'toucheach_01' : style ? 'touch' + style : 'touch_01';
+      }
       this.touches.draw(
         fan,
         p.x + Math.sin(angle) * gap,
@@ -438,21 +444,19 @@ export class Board {
           ? 'toucheachpoint'
           : 'touchpoint';
     // 中心点不跟着淡入（Play 只给扇叶设透明度）
-    this.touches.draw(hold && !n.mine && !n.brk ? 'touchpoint' : point, p.x, p.y);
-    if (!hold && elapsed > 0) this.effects.draw('touchjust', p.x, p.y);
+    this.touches.draw(point, p.x, p.y);
+    if (!hold && elapsed >= 0) this.touches.draw('touchjust', p.x, p.y);
     if (hold) {
-      if (elapsed >= 0 && !n.mine) this.holdEffect(p, elapsed);
+      const held = heldAt(n, time);
+      if (held) drawHoldEffect(this.effects, p, time - (n.judgement?.headTime ?? n.time), n.judgement?.headGrade);
       const progress = n.end === n.time ? 1 : clamp(elapsed / (n.end - n.time));
       if (progress > 0) {
-        const border = this.holdBorders.draw(
-          n.mine ? 'touchhold_break_mine' : 'touchholdborder',
-          p.x,
-          p.y,
-          0,
-          1,
-          1,
-          alpha,
-        );
+        const released = !held && elapsed >= 15 / 60 && n.end - n.time > 27 / 60;
+        let key = n.brk ? 'touchhold_break_border' : 'touchhold_border';
+        if (n.mine) key = 'touchhold_break_mine';
+        else if (released && this.skin.touchhold_off) key = 'touchhold_off';
+        const border = this.holdBorders.draw(this.skin[key] ? key : 'touchholdborder', p.x, p.y, 0, 1, 1, alpha);
+        if (!border) return;
         let mask = border.progressMask;
         if (!mask) {
           mask = border.progressMask = new Graphics();
@@ -518,49 +522,6 @@ export class Board {
       if (glow) this.stars.draw('star' + style, p.x, p.y, p.angle, scale, scale, glow * opacity, 0xffffff, 'add');
     }
   }
-  holdEffect(p, time) {
-    const { rate, frames } = animations.hold;
-    const last = Math.floor(time * rate);
-    for (let i = last; i >= 0; i--) {
-      const frame = frames[Math.floor((time - i / rate) * animations.fps)];
-      if (!frame) break;
-      const [scale, alpha] = frame;
-      // Play：Hold_Effect 用 CircleMiss 贴图，按判定上色（自动播放都是 Perfect，黄色）
-      this.effects.draw('circlemiss', p.x, p.y, 0, scale, scale, alpha, HOLD_EFFECT_PERFECT);
-    }
-  }
-  animation(key, p, age, rotation = 0, layer = this.effects) {
-    const frame = animations[key][Math.floor(age * animations.fps)];
-    if (!frame) return;
-    const sin = Math.sin(rotation),
-      cos = Math.cos(rotation);
-    for (const [texture, x, y, angle, sx, sy, alpha, tint] of frame) {
-      layer.draw(
-        texture,
-        p.x + x * cos - y * sin,
-        p.y + x * sin + y * cos,
-        rotation + angle,
-        sx,
-        sy,
-        alpha,
-        tint,
-      );
-    }
-  }
-  hit(n, p, age) {
-    const touch = n.kind === 'touch',
-      hold = n.kind === 'touchHold';
-    const ageAfterHit = age - (touch ? 0.05 : 0);
-    if (n.mine) return;
-    if (touch || hold) {
-      this.animation(touch ? 'touch' : 'tap', p, ageAfterHit);
-    } else {
-      const angle = laneAngle(n.lane);
-      // Play 把第 i 道的 TapEffect 转 -22.5° − 45°·i（Unity 逆时针为正）；换到画布（y 朝下、顺时针为正）正好是这一道的角度
-      this.animation(n.brk ? 'break' : 'tap', p, age, angle);
-      this.animation(n.brk ? 'judgeBreak' : 'judge', { x: 0, y: 0 }, age, angle, this.judges);
-    }
-  }
   drawHanabi(time) {
     const i = this.chart ? upperBound(this.fires, time, (e) => e.time) - 1 : -1;
     const event = this.fires?.[i];
@@ -586,6 +547,7 @@ export class Board {
     this.glows.finish();
   }
   destroy() {
+    for (const texture of this.judgeFallbacks) texture.destroy(true);
     this.rays.shader.destroy();
     this.rays.geometry.destroy();
     for (const geometry of Object.values(this.skin.rings)) geometry.destroy();
@@ -598,7 +560,7 @@ export class Board {
 function addHoldSlices(skin) {
   skin.holdSlices = {};
   for (const key of Object.keys(skin).filter((k) =>
-    /^hold(?:$|_each$|_break$|_ex$|_mine$|_break_mine$)/.test(k),
+    /^hold(?:_(?:each|break))?(?:_on|_mine)?$|^hold_(?:ex|off)$/.test(k),
   )) {
     const tex = skin[key],
       trim = tex.trim,
