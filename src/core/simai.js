@@ -865,14 +865,16 @@ export function parseChart(text) {
  * Renderer model
  * ------------------------------------------------------------------ */
 
-const slideMarkPattern = /(pp|qq|V|[-^<>vpqszw])([1-8])([1-8])?(?:\[([^\]]+)\])?/y;
+// A Slide Code segment runs through K and its end key. It can occur before,
+// after or between standard marks, e.g. 1^2Q9K4-7[1:1].
+const slideMarkPattern = /(pp|qq|V|[-^<>vpqszw]|[ABCPQ0-9]*K)([1-8])([1-8])?(?:\[([^\]]+)\])?/y;
 
 // Keep the written segment times for chart consumers. In Game the guide star
 // travels the whole connected path on one clock, even with separate brackets.
 // `startTime` is when the slide starts moving (the star head waits before that).
 function slideSegments(slide, bpm, totalTime, startTime) {
   const raw = slide.raw;
-  const startIndex = [...raw].findIndex((c) => slideMarks.has(c));
+  const startIndex = raw.includes('K') ? 1 : [...raw].findIndex((c) => slideMarks.has(c));
   const path = startIndex === -1 ? '' : raw.slice(startIndex);
   const segments = [];
   let index = 0;
@@ -899,6 +901,8 @@ function slideSegments(slide, bpm, totalTime, startTime) {
   // then every segment takes a share of the total by its number of bars. When every segment
   // carries a bracket (`1-3[8:1]-5[4:1]`) each one lasts its own duration.
   const allSpecified = segments.every((s) => s.bracket !== undefined);
+  if (raw.includes('K') && !allSpecified && segments.slice(0, -1).some((s) => s.bracket !== undefined))
+    throw Error('Mixed segment durations in Slide Code ' + path);
   const lengths = allSpecified
     ? segments.map((s) => {
         const bracket = readSlideBracket(bpm, s.bracket);
@@ -966,12 +970,6 @@ export function compileChart(fields, difficulty) {
     const slides = new Map();
     for (const note of timingPoint.notes) {
       if (note.type !== NoteType.Slide) continue;
-      if (note.raw.includes('K')) {
-        // Slide Code paths cannot be drawn by the web player yet.
-        warnings.push({ time, token: note.raw, message: 'Slide Code is not supported' });
-        slides.set(note, null);
-        continue;
-      }
       const n = noteSpeedFields(note, time, speed, eachOf(note));
       n.kind = 'slide';
       n.travel = note.slideStart + offset;

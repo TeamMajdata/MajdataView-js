@@ -23,7 +23,7 @@ function connect(segments) {
     length += s.length;
     stars.push({ ...s.end, distance: length });
   }
-  return { ...last, code, start: first.start, bars, stars, parts, length };
+  return { ...last, code, start: first.start, bars, stars, parts, length, roundedEnd: false };
 }
 
 const singles = new WeakMap();
@@ -57,8 +57,10 @@ function nearestSensors({ length, parts }) {
   let current = null, enter = 0, part = 0, offset = 0;
   for (let i = 0; i < samples; i++) {
     const distance = length * i / samples;
-    while (distance > offset + parts[part].length) offset += parts[part++].length;
-    const sensor = sensorAt(slidePoint(parts[part], distance - offset));
+    // Geometry keeps lengths in Unity units until the path is sampled.
+    const units = distance / 100;
+    while (units > offset + parts[part].length) offset += parts[part++].length;
+    const sensor = sensorAt(slidePoint(parts[part], units - offset));
     if (current === sensor) continue;
     if (current !== null) nodes.push({ sensor: current, distance: (enter + distance) / 2 });
     current = sensor;
@@ -132,7 +134,7 @@ function generatedTable(path) {
       queue.push({ sensors, on, finish, skippable: true, last: false });
     }
   }
-  const count = bars.length + 2 + Number(Boolean(path.conditional));
+  const count = bars.length + 2 + Number(Boolean(path.conditional || path.roundedEnd));
   queue.push({ sensors: [nodes.at(-1).sensor], on: count, finish: count, skippable: true, last: true });
   if (queue.length <= 3) queue[queue.length - 2].skippable = false;
   return { queues: [queue], slideConst };

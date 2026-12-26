@@ -1,4 +1,5 @@
 import paths from './generated/paths.json' with { type: 'json' };
+import { slideCode } from './slideCode.js';
 
 const eighth = Math.PI / 4;
 export const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
@@ -13,15 +14,18 @@ export function sensorPoint(area, lane) {
 }
 
 // NoteLoader translates Simai to a parametric path in the Game scene. Only
-// WiFi still uses a prefab. Work in the disc's own pixels (clockwise, y down).
-const radius = 480;
-const spacing = (2 * Math.PI * radius) / 64;
-const middleRadius = radius * Math.sin(Math.PI / 8);
-const sideRadius = radius * Math.cos(Math.PI / 8) / 2;
+// WiFi still uses a prefab. Calculate arc lengths in Game's 4.8-unit disc
+// so that rounding at transitions does not move an arrow by a whole step.
+const radius = 4.8;
+const spacing = radius * Math.PI / 32;
+const middleRadius = radius * Math.cos(3 * Math.PI / 8);
+const sideRatio = Math.cos(Math.PI / 8) / 2;
+const sideRadius = radius * sideRatio;
 const origin = { x: 0, y: 0 };
-const wrap = (lane) => (lane + 7) % 8 + 1;
 const upper = (lane) => [7, 8, 1, 2].includes(lane);
+const pixels = ({ x, y }) => ({ x: x * 100, y: y * 100 });
 const polar = (center, r, angle) => ({ x: center.x + r * Math.cos(angle), y: center.y + r * Math.sin(angle) });
+const node = (id, r = radius) => polar(origin, r, Math.PI * (id / 4 - 5 / 8));
 
 function line(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
@@ -38,90 +42,162 @@ export function slidePoint(part, distance) {
   if (part.center) {
     const angle = part.angle + t * part.sweep;
     const direction = angle + Math.sign(part.sweep) * Math.PI / 2;
-    return { ...polar(part.center, part.r, angle), angle: direction - Math.PI };
+    return { ...pixels(polar(part.center, part.r, angle)), angle: direction - Math.PI };
   }
   const { a, b } = part;
-  return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), angle: part.direction - Math.PI };
+  return { x: 100 * (a.x + t * (b.x - a.x)), y: 100 * (a.y + t * (b.y - a.y)), angle: part.direction - Math.PI };
 }
 
-// p/q and pp/qq consist of two tangents and a circular arc. When the tangent
-// points coincide the path makes a whole turn (notably 5q8 and 8p5).
-function loop(a, b, center, r, sign, extraTurn) {
-  const tangent = (p, side) => {
-    const dx = p.x - center.x, dy = p.y - center.y;
-    return Math.atan2(dy, dx) + side * Math.acos(r / Math.hypot(dx, dy));
-  };
-  const enter = tangent(a, sign), leave = tangent(b, -sign);
-  const turn = 2 * Math.PI;
-  const delta = ((leave - enter) * sign + 2 * turn) % turn;
-  const sweep = delta < 0.002 || turn - delta < 0.002 ? turn : delta;
-  return [
-    line(a, polar(center, r, enter)),
-    arc(center, r, enter, sign * (sweep + (extraTurn ? turn : 0))),
-    line(polar(center, r, leave), b),
-  ];
+function phase(p, center) {
+  const x = p.x - center.x, y = p.y - center.y;
+  // At a transfer into the outer ring the circle centres are one key
+  // apart. Resolve near-diagonal directions relative to 45 degrees so the
+  // last smooth step lands on the same side of the joint as in Game.
+  const ax = Math.abs(x), ay = Math.abs(y);
+  if (center !== origin && ax * 2 > ay && ay * 2 > ax) {
+    const offset = Math.atan((ay - ax) / (ay + ax));
+    return Math.sign(y) * (x >= 0 ? eighth + offset : 3 * eighth - offset);
+  }
+  if (x >= 0 || center !== origin) return Math.atan2(y, x);
+  // Reduce left-side ring angles against their nearest axis. A last-bit
+  // difference at an exact key changes whether a force-aligned joint has an arrow.
+  if (Math.abs(y) > Math.abs(x)) return Math.sign(y) * (Math.PI / 2 - Math.atan(x / Math.abs(y)));
+  return Math.atan(y / x) + (y < 0 ? -Math.PI : Math.PI);
+}
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const turn = 2 * Math.PI;
+const wrapAngle = (angle) => angle - turn * Math.round(angle / turn);
+function circle(id, sign) {
+  const center = id === 0 || id === 9 ? origin : polar(origin, sideRadius, Math.PI * (id / 4 - 3 / 4));
+  const r = id === 0 ? middleRadius : id === 9 ? radius : sideRadius;
+  return { id, sign, center, r };
 }
 
-function pathParts(start, mark, end, via) {
-  const a = lanePoint(start), b = lanePoint(end);
-  const diff = (end - start + 8) % 8;
-  switch (mark) {
-    case '-':
-      if (diff < 2 || diff > 6) break;
-      return { code: '', parts: [line(a, b)] };
-    case 'v':
-      if (diff === 4) break;
-      return { code: 'C', parts: [line(a, origin), line(origin, b)] };
-    case 'V': {
-      const turn = (via - start + 8) % 8;
-      if (!(turn === 2 && diff >= 4 || turn === 6 && diff >= 1 && diff <= 4)) break;
-      const p = lanePoint(via);
-      return { code: 'A' + via, parts: [line(a, p), line(p, b)] };
-    }
-    case 's':
-    case 'z': {
-      if (diff !== 4) break;
-      const delta = mark === 's' ? -2 : 2;
-      const i = wrap(start + delta), j = wrap(start - delta);
-      // The slide's B nodes lie inside the touch notes.
-      const r = radius * Math.tan(Math.PI / 8);
-      const p = lanePoint(i, r), q = lanePoint(j, r);
-      return { code: 'B' + i + 'B' + j, parts: [line(a, p), line(p, q), line(q, b)] };
-    }
-    case 'p':
-    case 'q':
-    case 'pp':
-    case 'qq': {
-      const ccw = mark[0] === 'p';
-      const side = mark.length === 2;
-      const circle = side ? wrap(start + (ccw ? 2 : -1)) : 0;
-      const center = side ? lanePoint(circle - 0.5, sideRadius) : origin;
-      const extra = side && (ccw ? [3, 4] : [4, 5]).includes(diff);
-      const code = ((ccw ? 'P' : 'Q') + circle).repeat(extra ? 2 : 1);
-      return { code, parts: loop(a, b, center, side ? sideRadius : middleRadius, ccw ? -1 : 1, extra) };
-    }
-    case '<':
-    case '>':
-    case '^': {
-      if (mark === '^' && (diff === 0 || diff === 4)) break;
-      const cw = mark === '^' ? diff < 4 : (mark === '>') === upper(start);
-      const sweep = (cw ? diff || 8 : diff - 8) * eighth;
-      return { code: cw ? 'Q9' : 'P9', parts: [arc(origin, radius, laneAngle(start) - Math.PI / 2, sweep)] };
+// Cut into a circle along the tangent following its travel direction, or
+// leave it along the reverse tangent. Nodes already on the circle need no line.
+function tangent(p, orbit, sign) {
+  const d = distance(p, orbit.center);
+  if (Math.abs(d - orbit.r) < 0.1) return null;
+  if (d < orbit.r) throw Error('Slide Code node inside orbit ' + orbit.id);
+  const tangentLength = Math.sqrt(d * d - orbit.r * orbit.r);
+  return wrapAngle(phase(p, orbit.center) + sign * Math.atan2(tangentLength, orbit.r));
+}
+
+// The transfer circle is internally tangent to both a side circle and the
+// rim. Its centre is on the radius one key beyond the side circle's centre.
+const rimGap = 1 - sideRatio;
+const separation = (rimGap ** 2 + sideRatio ** 2 - 2 * rimGap * sideRatio * Math.cos(eighth)) /
+  (2 * rimGap - 2 * sideRatio * Math.cos(eighth));
+const transferDistance = radius - radius * (sideRatio + separation);
+const transferAngle = Math.acos((separation ** 2 + sideRatio ** 2 - (rimGap - separation) ** 2) /
+  (2 * sideRatio * separation));
+
+function pathParts(code) {
+  const parts = [];
+  let point = node(Number(code[0]));
+  let orbit = null;
+  function lineTo(target) {
+    if (distance(point, target) > 0.000001) parts.push(line(point, target));
+    point = target;
+  }
+  function arcTo(circle, end, skipZero = false) {
+    const { center, sign } = circle;
+    const r = distance(point, center);
+    let start = phase(point, center);
+    end = wrapAngle(end);
+    const delta = end - start;
+    // Equal tangent points normally imply one full loop, e.g. 5q8 or 8p5.
+    if (Math.abs(wrapAngle(delta)) < 0.002) {
+      if (skipZero) return;
+      end = start + sign * turn;
+    } else if (sign * delta < 0) start -= sign * turn;
+    const sweep = end - start;
+    parts.push(arc(center, r, start, sweep));
+    point = polar(center, r, start + sweep);
+  }
+  function transfer(a, b) {
+    if (a.sign !== b.sign) throw Error('Slide Code orbit direction mismatch');
+    if (a.id === b.id) {
+      arcTo(a, phase(point, a.center));
+    } else if (a.id === 9 || b.id === 9) {
+      const out = b.id === 9;
+      const side = out ? a : b;
+      if (side.id === 0) throw Error('Cannot transfer between orbits 0 and 9');
+      const base = Math.PI * (side.id / 4 - 3 / 4);
+      const direction = out ? side.sign : -side.sign;
+      const outerAngle = base + direction * eighth;
+      const center = polar(origin, transferDistance, outerAngle);
+      const innerAngle = base - direction * transferAngle;
+      arcTo(a, out ? innerAngle : outerAngle, !out);
+      arcTo({ center, sign: side.sign }, out ? outerAngle : innerAngle);
+      if (out) parts.at(-1).smoothAlign = true;
+    } else {
+      // External common tangent between two side circles or one and the centre.
+      const angle = phase(b.center, a.center) - a.sign * Math.acos((a.r - b.r) / distance(a.center, b.center));
+      arcTo(a, angle);
+      lineTo(polar(b.center, b.r, angle));
     }
   }
-  throw Error('Invalid slide ' + start + mark + (via ?? '') + end);
+  for (let i = 1; i < code.length; i++) {
+    const command = code[i];
+    const id = command === 'C' ? 0 : Number(code[++i]);
+    if (command === 'P' || command === 'Q') {
+      const next = circle(id, command === 'P' ? -1 : 1);
+      if (orbit) transfer(orbit, next);
+      else {
+        const angle = tangent(point, next, next.sign);
+        if (angle !== null) lineTo(polar(next.center, next.r, angle));
+        else if (id === 9 && parts.length) parts.at(-1).forceAlign = true;
+      }
+      orbit = next;
+    } else {
+      // B nodes lie inside the touch notes. K is a final A node.
+      const target = command === 'C' ? origin : node(id, command === 'B' ? middleRadius / Math.cos(Math.PI / 8) : radius);
+      if (orbit) {
+        const angle = tangent(target, orbit, -orbit.sign);
+        arcTo(orbit, angle ?? phase(target, orbit.center));
+        orbit = null;
+      }
+      lineTo(target);
+    }
+  }
+  if (!parts.length) throw Error('Empty Slide Code path ' + code);
+  return parts;
 }
 
-function regularShape(start, mark, end, via) {
-  const { code, parts } = pathParts(start, mark, end, via);
+function regularShape(code, end) {
+  const parts = pathParts(code);
   const length = parts.reduce((sum, part) => sum + part.length, 0);
+  if (!(length > 0) || !Number.isFinite(length)) throw Error('Invalid slide length ' + code);
   const first = { ...slidePoint(parts[0], 0), distance: 0 };
   const tail = parts.at(-1);
-  const last = { ...slidePoint(tail, tail.length), distance: length };
+  const last = { ...slidePoint(tail, tail.length), distance: length * 100 };
   const bars = [];
-  let index = 0, offset = 0;
-  // A rounding error at the end of an arc must never introduce a joint arrow.
-  for (let distance = spacing; distance < length - 0.01; distance += spacing) {
+  let index = 0, offset = 0, roundedEnd = false;
+  let stepIndex = 0, boundary = parts[0].length, step = spacing;
+  for (let distance = 0; ; ) {
+    let next = distance + step;
+    if (stepIndex + 1 < parts.length && next >= boundary) {
+      const current = parts[stepIndex], following = parts[++stepIndex];
+      step = spacing;
+      // Re-entering the judgment circle starts the spacing at the join.
+      // A transfer arc instead adjusts the step to land on the join.
+      if (following.smoothAlign) {
+        const gap = boundary + following.length - distance;
+        step = gap / Math.round(gap / spacing);
+        next = distance + step;
+      }
+      if (current.forceAlign) next = boundary + step;
+      boundary += following.length;
+    }
+    if (!(next > distance)) throw Error('Invalid arrow spacing ' + code);
+    distance = next;
+    if (distance >= length - 0.0001) {
+      // A generated point rounding just short of the end counts towards
+      // the raw judge table. It never creates an arrow or a star pose.
+      roundedEnd = distance < length;
+      break;
+    }
     while (distance > offset + parts[index].length) offset += parts[index++].length;
     const part = parts[index];
     const p = slidePoint(part, distance - offset);
@@ -130,17 +206,19 @@ function regularShape(start, mark, end, via) {
       const prev = bars.at(-1) ?? first;
       p.angle = Math.atan2(p.y - prev.y, p.x - prev.x) - Math.PI;
     }
-    bars.push({ ...p, distance });
+    bars.push({ ...p, distance: distance * 100 });
   }
   // Only a non-final segment keeps the arrow within half a step of its end.
-  const conditional = length - bars.at(-1).distance <= spacing / 2 ? bars.pop() : null;
+  if (!bars.length) throw Error('Slide path is too short ' + code);
+  const gap = length - bars.at(-1).distance / 100;
+  const conditional = gap <= spacing / 2 ? bars.pop() : null;
   const justRight = tail.center ? tail.sweep > 0 : end <= 4;
   // ExtendSlideHelper places SlideOK by the final tangent or at radius 462.
   const just = tail.center
     ? { ...polar(origin, 462, (end - (justRight ? 3 : 2)) * eighth), angle: (end - (justRight ? 9 : 8)) * eighth }
     : { ...polar(last, 205, last.angle), angle: last.angle + (justRight ? Math.PI : 0) };
   return {
-    code: start + code + 'K' + end, parts, length, bars, conditional,
+    code, parts, length: length * 100, bars, conditional, roundedEnd,
     start: first, end: last, stars: [first, ...bars, last], ends: [],
     just, justRight, justStyle: (tail.center ? 'curv_' : 'str_') + (justRight ? 'r' : 'l'), wifi: false,
   };
@@ -168,7 +246,10 @@ function wifiShape(start, end) {
 
 const cache = new Map();
 export function slideShape(start, mark, end, via) {
-  const key = [start, mark, end, via].join(':');
-  if (!cache.has(key)) cache.set(key, mark === 'w' ? wifiShape(start, end) : regularShape(start, mark, end, via));
+  const key = mark === 'w' ? start + 'w' + end : slideCode(start, mark, end, via);
+  // There are infinitely many custom codes. Only cache the bounded set of
+  // standard Simai shapes globally, so editing a chart cannot leak paths.
+  if (mark.endsWith('K')) return regularShape(key, end);
+  if (!cache.has(key)) cache.set(key, mark === 'w' ? wifiShape(start, end) : regularShape(key, end));
   return cache.get(key);
 }

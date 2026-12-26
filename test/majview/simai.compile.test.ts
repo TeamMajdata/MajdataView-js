@@ -228,9 +228,20 @@ describe('compileChart (MajSimai model to the renderer model)', () => {
     expect(chart.warnings).toHaveLength(1);
   });
 
-  it('skips Slide Code paths with a warning', () => {
-    const chart = compile('(120){4}1A357K1[2:1],2,');
-    expect(chart.warnings.map((w) => w.message)).toEqual(['Slide Code is not supported']);
+  it('compiles Slide Code with the normal head, flags and chart clock', () => {
+    const chart = compile('(120){4}1bxA357K1b[2:1],2,', '3');
+    expect(chart.warnings).toEqual([]);
+    expect(chart.notes.map((n) => n.kind)).toEqual(['star', 'slide', 'tap']);
+    expect(chart.notes[0]).toMatchObject({ lane: 1, brk: true, ex: true, spinPeriod: 1 });
+    expect(chart.notes[1]).toMatchObject({
+      lane: 1, brk: true, ex: false, travel: 3.5, end: 4.5,
+      slidePath: { code: '1A3A5A7K1', bars: { length: 57 }, stars: { length: 59 } },
+    });
+  });
+
+  it.each(['1P0Q1K5', '1C3K5', '1K9', '1K1', '1CP9K5'])('warns about invalid Slide Code %s without dropping later notes', (code) => {
+    const chart = compile('(120){4}' + code + '[2:1],2,');
+    expect(chart.warnings.map((w) => w.token)).toEqual([code + '[2:1]']);
     expect(chart.notes.map((n) => n.kind)).toEqual(['tap']);
   });
 
