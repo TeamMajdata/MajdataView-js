@@ -12,6 +12,7 @@ const sample: MajViewProps = {
 
 export default function Demo() {
   const [showReplay, setShowReplay] = useState(false);
+  const [frameRate, setFrameRate] = useState<number>();
   const [song, setSong] = useState(sample);
   const [jump, setJump] = useState<MajViewProps['jump']>(null);
   const [range, setRange] = useState<MarkRange | null>(null);
@@ -66,6 +67,7 @@ export default function Demo() {
           {...song}
           playRecordId={showReplay ? song.playRecordId : undefined}
           replay={showReplay ? song.replay : undefined}
+          replayFrameRate={showReplay ? frameRate : undefined}
           settingsKey="MajViewDemo"
           jump={jump}
           onMarkRange={setRange}
@@ -79,6 +81,20 @@ export default function Demo() {
           {song === sample && (showReplay ? '模拟回放中第 3 个音符早按，第 4 个漏按。' : '示例使用短节拍音。')}
           {showReplay ? '蓝色为触区，黄色为外键。' : <>共 {range?.maxCombo ?? '—'} 个音符。</>}
         </p>
+        {showReplay && (
+          <label className="flex items-center gap-2 text-slate-300">
+            判定采样
+            <select
+              className="rounded-lg bg-slate-800 px-2 py-2 text-slate-100"
+              value={frameRate ?? ''}
+              onChange={(e) => setFrameRate(e.target.value ? Number(e.target.value) : undefined)}
+            >
+              <option value="">按事件</option>
+              {[59.94, 60, 90, 120, 144, 165, 240].map((hz) =>
+                <option key={hz} value={hz}>{hz} Hz</option>)}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           className="cursor-pointer rounded-lg bg-slate-700 px-3 py-2 hover:bg-slate-600"
