@@ -234,6 +234,10 @@ export function hanabiTimeline(notes) {
     .sort((a, b) => a.time - b.time);
 }
 
+// NoteManager.OnPreUpdate visits pools in this order. In particular a break star
+// uses the tap pool and TouchHold resolves after Touch despite counting as Hold.
+const updateOrder = { tap: 0, star: 0, hold: 1, slide: 2, touch: 3, touchHold: 4 };
+
 // Each entry stores a prefix count, so backwards seeks cost only a binary search.
 export function scoreTimeline(notes) {
   const counts = [0, 0, 0, 0, 0];
@@ -241,6 +245,7 @@ export function scoreTimeline(notes) {
   return notes
     .map((n) => ({
       time: judgementTime(n),
+      order: updateOrder[n.kind],
       grade: n.judgement?.grade ?? 7,
       category: n.brk
         ? 4
@@ -252,7 +257,7 @@ export function scoreTimeline(notes) {
               ? 3
               : 0,
     }))
-    .sort((a, b) => a.time - b.time)
+    .sort((a, b) => a.time - b.time || a.order - b.order)
     .map((entry) => {
       counts[entry.category]++;
       return { time: entry.time, counts: [...counts], score: add(entry.category, entry.grade) };

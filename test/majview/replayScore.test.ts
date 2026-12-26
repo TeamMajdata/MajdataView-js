@@ -58,6 +58,23 @@ describe('replay scoring (MajdataPlay ObjectCounter)', () => {
 });
 
 describe('score timeline', () => {
+  it('applies same-time misses in Game updater order, independent of the scoring category', () => {
+    // A long note can appear first in the chart but end together with a new tap.
+    const scores = scoreTimeline([
+      { kind: 'touchHold', judgement: { time: 2, grade: 7 } },
+      { kind: 'touch', judgement: { time: 2, grade: 7 } },
+      { kind: 'slide', judgement: { time: 2, grade: 7 } },
+      { kind: 'hold', judgement: { time: 2, grade: 0 } },
+      { kind: 'star', brk: true, judgement: { time: 2, grade: 7 } },
+    ]);
+    // ObjectCounter after TapDrop, HoldDrop, SlideBase, TouchDrop and TouchHoldDrop.
+    const snapshots = [1, 2, 3, 4, 5].map((count) => scoreAt(scores, count));
+    expect(snapshots.map(({ combo, dxScore }) => [combo, dxScore])).toEqual([
+      [1, 3], [0, 3], [1, 6], [2, 9], [3, 12],
+    ]);
+    expect(scoreAt(scores, 5)).toMatchObject({ counts: [0, 2, 1, 1, 1], combo: 3, dxScore: 12 });
+  });
+
   it('settles all results at the actual input time and restores combo when seeking backwards', () => {
     const scores = scoreTimeline([
       { kind: 'tap', end: 1, judgement: { time: 1.15, grade: 0 } },
