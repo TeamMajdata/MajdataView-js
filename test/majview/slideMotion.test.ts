@@ -57,13 +57,14 @@ describe('SlideBase and SingleSlideBase', () => {
   it('uses one continuous pose clock through a connection with unequal written durations', () => {
     const n = slide('1-4[8:1]q7[4:1]');
     const path = n.slidePath;
-    const joint = path.stars.indexOf(path.stars.find((p) => Math.hypot(p.x - lanePoint(4).x, p.y - lanePoint(4).y) < 0.01));
+    const turn = lanePoint(4);
+    const joint = path.stars.findIndex((p) => Math.hypot(p.x - turn.x, p.y - turn.y) < 0.01);
     expect(joint).toBe(19);
     const poseTime = n.travel + (n.end - n.travel) * joint / (path.stars.length - 1);
     const stars = draw(n, poseTime).stars;
     expect(stars).toHaveLength(1);
-    expect(stars[0][1]).toBeCloseTo(lanePoint(4).x);
-    expect(stars[0][2]).toBeCloseTo(lanePoint(4).y);
+    expect(stars[0][1]).toBeCloseTo(turn.x);
+    expect(stars[0][2]).toBeCloseTo(turn.y);
     expect(draw(n, n.segments[0].end).stars).toHaveLength(1);
     expect(draw(n, poseTime).stars).toEqual(stars);
   });

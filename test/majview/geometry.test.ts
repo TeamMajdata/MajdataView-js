@@ -14,35 +14,44 @@ describe('Game disc coordinates', () => {
 });
 
 describe('Game slide geometry', () => {
-  it('resolves every slide mark the parser can produce', () => {
-    const slides: [number, string, number, number | undefined][] = [
-      [1, '-', 3, undefined],
-      [1, '-', 5, undefined],
-      [1, 'v', 1, undefined],
-      [1, 'v', 3, undefined],
-      [1, 'v', 4, undefined],
-      [1, 'p', 3, undefined],
-      [1, 'q', 3, undefined],
-      [1, 'pp', 3, undefined],
-      [1, 'qq', 3, undefined],
-      [1, '<', 5, undefined],
-      [3, '>', 7, undefined],
-      [1, '^', 3, undefined],
-      [1, 'V', 5, 3],
-      [1, 'V', 5, 7],
-      [1, 's', 5, undefined],
-      [3, 'z', 7, undefined],
-      [1, 'w', 5, undefined],
-    ];
-    for (const [start, mark, end, via] of slides) {
-      const shape = slideShape(start, mark, end, via);
-      expect(shape.bars.length, `${start}${mark}${via ?? ''}${end}`).toBeGreaterThan(1);
-      for (const bar of shape.bars) {
-        expect(Number.isFinite(bar.x) && Number.isFinite(bar.y) && Number.isFinite(bar.angle)).toBe(true);
+  // Visible arrow counts from Game's ExtendSlideHelper (72f365c26).
+  // Columns are clockwise key offsets 0..7, with zero denoting invalid shapes.
+  const counts = {
+    '-': [0, 0, 13, 18, 19, 18, 13, 0],
+    v: [19, 19, 19, 19, 0, 19, 19, 19],
+    '<': [63, 55, 47, 39, 31, 23, 15, 7],
+    '>': [63, 7, 15, 23, 31, 39, 47, 55],
+    '^': [0, 7, 15, 23, 0, 23, 15, 7],
+    s: [0, 0, 0, 0, 29, 0, 0, 0],
+    z: [0, 0, 0, 0, 29, 0, 0, 0],
+    p: [33, 30, 27, 24, 21, 42, 39, 36],
+    q: [33, 36, 39, 42, 21, 24, 27, 30],
+    pp: [35, 28, 21, 49, 49, 48, 46, 41],
+    qq: [35, 41, 46, 48, 49, 49, 21, 28],
+    V3: [0, 0, 0, 0, 28, 32, 34, 32],
+    V7: [0, 32, 34, 32, 28, 0, 0, 0],
+  };
+  it.each(Object.entries(counts))('matches every start and end lane of shape %s', (family, expected) => {
+    for (let start = 1; start <= 8; start++) {
+      const via = family[0] === 'V' ? (start + Number(family[1]) - 2) % 8 + 1 : undefined;
+      let mark = via ? 'V' : family;
+      if (start >= 3 && start <= 6) {
+        if (mark === '<') mark = '>';
+        else if (mark === '>') mark = '<';
       }
-      const endPoint = lanePoint(end);
-      expect(shape.end.x).toBeCloseTo(endPoint.x, 6);
-      expect(shape.end.y).toBeCloseTo(endPoint.y, 6);
+      for (const [diff, count] of expected.entries()) {
+        const end = (start - 1 + diff) % 8 + 1;
+        const id = start + mark + (via ?? '') + end;
+        if (!count) {
+          expect(() => slideShape(start, mark, end, via), id).toThrow();
+          continue;
+        }
+        const shape = slideShape(start, mark, end, via);
+        expect(shape.bars, id).toHaveLength(count);
+        expect(shape.bars.every((p) => [p.x, p.y, p.angle].every(Number.isFinite)), id).toBe(true);
+        expect(shape.end.x, id).toBeCloseTo(lanePoint(end).x, 6);
+        expect(shape.end.y, id).toBeCloseTo(lanePoint(end).y, 6);
+      }
     }
   });
 
