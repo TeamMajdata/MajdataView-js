@@ -114,7 +114,7 @@ pnpm replay:check "$PLAY_ID" --fps 120 --record record.json --reference game.jso
 
 ## 维护
 
-Game 的普通 Slide、连段和 Slide Code 在编谱时生成箭头、引导星轨迹和判定区。WiFi 保留预制件的变换。判定字、击中动画、按压光环和烟花按 Game 动画曲线采样，在运行时按谱面时间插值。参考版本为 MajdataPlay `72f365c26` 的 Game 与默认皮肤、`f64c41217` 的 IORecorder，以及 mmfcapi `e5a27dd` 的读取接口和 `a41f38b` 的回放标记。
+Game 的普通 Slide、连段和 Slide Code 在编谱时生成箭头、引导星轨迹和判定区。WiFi 保留预制件的变换。判定字、击中动画、按压光环和烟花按 Game 动画曲线采样，在运行时按谱面时间插值。参考版本为 MajdataPlay `72f365c26` 的 Game 与默认皮肤、`f64c41217` 的 IORecorder，以及 mmfcapi `301ad57`。该版本的单次成绩详情使用顶层 `id` 和 `hasRecord`，回放响应仍使用 `playRecordId`。
 
 以下命令从本地 MajdataPlay 重新生成数据，日常构建无需 Unity 或生成依赖。换用其他目录时替换 `../MajdataPlay/Assets`。第一条命令也可用 `MAJDATAPLAY_SLIDES` 指定预制件目录。
 
