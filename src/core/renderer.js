@@ -13,7 +13,7 @@ import {
   displayIndex, gameFrameRate, hanabiTimeline, judgementTime, lowerBound, upperBound, scoreTimeline, scoreAt,
 } from './timeline.js';
 import {
-  guideAlpha, guidePose, hiddenArrows, slideFadeComplete, slideFadeIn, slideProgress,
+  guideAlpha, guidePose, hiddenArrows, restoredArrows, slideFadeComplete, slideFadeIn, slideProgress,
   slideResultAlpha, slideResultBrightness, slideResultPriority, slideResultTexture,
 } from './slideMotion.js';
 
@@ -373,9 +373,12 @@ export class Board {
     const trackStyle = path.wifi && n.mine && n.brk && !this.skin.wifi_break_mine_0 ? '_mine' : style;
     const progress = slideProgress(n, time);
     const first = hiddenArrows(n, time, progress);
+    const restored = first && restoredArrows(n, time, speed, gameFrameRate(this.chart));
+    const gap = first - restored;
     const glow = n.brk && slideFadeComplete(n, time);
-    // Draw backwards so the first pass of a loop covers the second one.
-    for (let j = path.bars.length - 1; j >= first; j--) {
+    // Draw both visible ranges backwards so the first pass of a loop covers the second one.
+    for (let i = path.bars.length - gap - 1; i >= 0; i--) {
+      const j = i < restored ? i : i + gap;
       const b = path.bars[j];
       const key = path.wifi ? 'wifi' + trackStyle + '_' + j : 'slide' + style;
       if (glow) drawBreak(this.trails, key, b.x, b.y, b.angle, b.sx, b.sy, alpha, time);

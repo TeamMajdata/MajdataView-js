@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Board } from '../../src/core/renderer.js';
+import { indexReplay, type ReplayEvent } from '../../src/core/replay';
+import { judgeSlide } from '../../src/core/replaySlide';
 import { compileChart } from '../../src/core/simai.js';
 import {
   autoHiddenArrows, guideAlpha, guidePose, hiddenArrows, slideFadeComplete, slideFadeIn, slideProgress,
@@ -13,9 +15,10 @@ vi.mock('pixi.js', () => ({}));
 const compile = (path: string) =>
   compileChart({ first: '1', inote_1: '(120){4}' + path + ',' }, 0).notes;
 const slide = (path = '1-5[2:1]') => compile(path).find((n) => n.kind === 'slide');
-const draw = (note: ReturnType<typeof slide>, time: number, speed = 10) => {
+const draw = (note: ReturnType<typeof slide>, time: number, speed = 10, frameRate?: number) => {
   const trails = vi.fn(), stars = vi.fn(), slideOk = vi.fn();
   const board = Object.assign(Object.create(Board.prototype), {
+    chart: { replay: { frameRate } },
     skin: sprites, trails: { draw: trails }, stars: { draw: stars }, slideOk: { draw: slideOk },
   });
   board.slide(note, time, speed);
@@ -35,6 +38,9 @@ describe('SlideBase and SingleSlideBase', () => {
     expect(slideFadeIn(n, (1 - 3.926913 / 30 + 0.95) / 2, 30)).toBeCloseTo(0.25);
     expect(slideFadeIn(n, 0.955, 100)).toBe(0);
     expect(slideFadeIn(n, 0.97, 100)).toBe(1);
+    // Exactly zero duration at the speed where the two boundaries coincide.
+    expect(slideFadeIn(n, 0.95, 3.926913 / 0.05)).toBe(0);
+    expect(slideFadeIn(n, 0.951, 3.926913 / 0.05)).toBe(1);
   });
 
   it('uses the same Single boundary to finish fading and enable break shading', () => {
@@ -194,6 +200,55 @@ describe('SlideBase and SingleSlideBase', () => {
       expect(bars[0][0], path).toBe('slide' + suffix);
       expect(stars[0][0], path).toBe('star' + suffix);
     }
+  });
+});
+
+describe('early touches on the last fade update', () => {
+  // At 120 Hz and a 1.5 s head the first checkable frame is 174, which
+  // still uses the fade material. On 175 Game enables all arrows once more.
+  const replay = (shape: string, contacts: number[][]) => {
+    const chart = compileChart({ first: '1.5', inote_1: '(120){4}' + shape + '[2:1],' }, 0);
+    const n = chart.notes.find((note) => note.kind === 'slide');
+    const events = contacts.flatMap(([inputId, start, end]): ReplayEvent[] => [
+      { inputId, time: start, state: 1 }, { inputId, time: end, state: 0 },
+    ]);
+    return { ...n, judgement: judgeSlide(n, indexReplay(events, 120)) };
+  };
+
+  it('restores a visible prefix until End even after seeking past the final contact', () => {
+    const note = replay('1-5', [[8, 1.25, 1.69], [16, 1.85, 2.02], [12, 2.31, 2.7], [4, 2.85, 2.94]]);
+    const at = (frame: number) => draw(note, frame / 120, 10, 120).bars;
+    expect(note.judgement.time).toBe(363 / 120);
+    expect(at(362)).toHaveLength(5);
+    expect(at(363)).toHaveLength(0);
+    expect(at(174)).toHaveLength(14);
+    expect(at(175)).toHaveLength(19);
+    // At 203 bars 5 and 6 have disappeared, leaving 0..4 and 7..18.
+    const all = at(175);
+    expect(at(203)).toEqual([...all.slice(0, 12), ...all.slice(14)]);
+    expect(draw(note, 203 / 120).bars).toHaveLength(12);
+  });
+
+  it('restores only the bars hidden before the first visible frame at high speed', () => {
+    const note = replay('1-5', [[8, 1.25, 1.46], [16, 1.47, 1.74]]);
+    expect(draw(note, 176 / 120, 150, 120).bars).toHaveLength(0);
+    // Seven bars reappear, then C erases three more in this same update.
+    expect(draw(note, 177 / 120, 150, 120).bars).toHaveLength(16);
+    expect(draw(note, 178 / 120, 150, 120).bars).toHaveLength(16);
+  });
+
+  it('keeps the original WiFi sprite indices on both sides of the erased range', () => {
+    const note = replay('1w5', [
+      ...[0, 15, 8, 9].map((id) => [id, 1.3, 1.58]),
+      ...[14, 16, 10].map((id) => [id, 1.9, 2.18]),
+      ...[12, 22, 21].map((id) => [id, 2.1, 2.38]),
+    ]);
+    const keys = (frame: number) => draw(note, frame / 120, 10, 120).bars.map(([key]) => key);
+    expect(keys(174)).toHaveLength(9);
+    expect(keys(175)).toHaveLength(11);
+    expect(keys(190)).toEqual([10, 9, 8, 7, 6, 5, 4, 1, 0].map((index) => 'wifi_' + index));
+    expect(keys(273)).toEqual(['wifi_1', 'wifi_0']);
+    expect(keys(274)).toEqual([]);
   });
 });
 

@@ -3,6 +3,7 @@ import { firstSample } from './replay';
 import { upperBound } from './timeline.js';
 
 const f32 = Math.fround;
+const fadeStart = (n, speed) => f32(f32(n.time) - f32(f32(3.926913) / Math.abs(f32(speed))));
 const fullOpacityTime = (n) => f32(f32(n.time) - f32(0.05));
 
 // BreakMaterial starts on the first update strictly after this boundary.
@@ -13,7 +14,7 @@ export function slideFadeComplete(n, time) {
 // SlideBase.SlideBarFadeIn checks the start first. At very high HS the start
 // can be *after* the usual completion at 50 ms before the head.
 export function slideFadeIn(n, time, speed) {
-  const start = f32(f32(n.time) - f32(f32(3.926913) / Math.abs(f32(speed))));
+  const start = fadeStart(n, speed);
   const now = f32(time);
   if (now < start) return 0;
   const complete = fullOpacityTime(n);
@@ -21,7 +22,10 @@ export function slideFadeIn(n, time, speed) {
   const duration = clamp(f32(complete - start), 0, f32(0.2));
   const cutoff = f32(start + duration);
   const max = n.slidePath.wifi ? 1 : 0.5;
-  if (now > cutoff || !duration) return max;
+  // If the two boundaries round to the same Single, Game has no positive
+  // alpha on that frame. The next update will switch to full opacity.
+  if (!duration) return 0;
+  if (now > cutoff) return max;
   return max * clamp(f32(1 - f32(f32(cutoff - now) / duration)));
 }
 
@@ -142,6 +146,23 @@ export function hiddenArrows(n, time, progress) {
     if (f32(time) >= judgeTime) return path.bars.length;
   }
   return autoHiddenArrows(path, progress);
+}
+
+// SlideBarFadeIn enables every renderer before the sensor pass. Bars erased
+// before its final update reappear on the next fade update. HideBar never
+// revisits them, so they remain a separate visible prefix until End.
+export function restoredArrows(n, time, speed, fps) {
+  const events = n.judgement?.slideProgress;
+  if (!fps || !events?.length) return 0;
+  const start = fadeStart(n, speed), complete = fullOpacityTime(n);
+  const first = f32(events[0].time);
+  if (first >= start && first > complete) return 0;
+  const end = upperBound(events, time, (event) => {
+    const at = f32(event.time);
+    if (at >= start && at > complete) return Infinity;
+    return (Math.round(event.time * fps) + 1) / fps;
+  });
+  return events[end - 1]?.hidden ?? 0;
 }
 
 export function autoHiddenArrows(path, progress) {
