@@ -1,3 +1,4 @@
+import { NOTE_APPEAR_RATE, exTint, shine, variant } from './noteStyle.js';
 import { Application, Assets, Container, Graphics, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js';
 import animations from './generated/effects.json' with { type: 'json' };
 import { addJudgeFallbacks, drawHoldEffect, drawJudgement, heldAt } from './effects.js';
@@ -53,22 +54,7 @@ async function loadSkin(skinBase) {
   return skin;
 }
 
-// Play 默认的 NoteAppearRate：音符从判定盘中心出现后放大到原尺寸的速度
-export const NOTE_APPEAR_RATE = 0.265;
-
-function shine(time) {
-  return 0.15 * (1 - Math.cos((time * 2 * Math.PI) / 0.26667));
-}
-function exTint(n) {
-  return n.each || n.brk ? 0xfffe77 : n.kind === 'star' ? 0xacfbff : 0xfface1;
-}
-
-function variant(note) {
-  if (note.mine && note.brk) return '_break_mine';
-  if (note.mine) return '_mine';
-  if (note.brk) return '_break';
-  return note.each ? '_each' : '';
-}
+export { NOTE_APPEAR_RATE };
 
 // Layers retain their sprites across frames. Changing the time also reconstructs
 // active holds and slides when the user seeks backwards or into a long note.
