@@ -27,11 +27,11 @@ const touch: Note = { kind: 'touch', area: 'C', lane: 1, time: 1, end: 1, speed:
 const hold = { ...touch, kind: 'touchHold', end: 2 };
 const recorder = () => ({ draw: vi.fn() });
 
-function render(notes: Note[], time: number, options: { skin?: object; fps?: number; scale?: number } = {}) {
+function render(notes: Note[], time: number, options: { skin?: object; fps?: number; auto?: number; scale?: number } = {}) {
   const board = {
     skin: options.skin ?? atlas.sprites,
     settings: { NoteSpeed: 75, TouchSpeed: 75, TouchScale: options.scale ?? 1 },
-    chart: { replay: { frameRate: options.fps } },
+    chart: { replay: { frameRate: options.fps }, autoplayFrameRate: options.auto },
     touches: recorder(), touchBorders: recorder(), holdBorders: recorder(), effects: recorder(), judges: recorder(),
   };
   const slots = new Map();
@@ -137,7 +137,22 @@ describe('TouchDrop and TouchHoldDrop', () => {
     // This body is shorter than a frame and falls between samples at 60 Hz.
     const skipped = { ...brk, time: 1.001, end: 1.456 };
     expect(render([skipped], 1.32, { fps: 60 }).touches.draw.mock.calls[0][9]).toBeDefined();
+    expect(render([skipped], 1.32, { auto: 60 }).touches.draw.mock.calls[0][9]).toBeDefined();
     expect(render([skipped], 1.32, { fps: 240 }).touches.draw.mock.calls[0][9]).toBeUndefined();
+  });
+
+  it('avoids an off border on an autoplay mine and keeps a missed short hold full until timeout', () => {
+    const mine = { ...hold, brk: true, mine: true,
+      judgement: { time: 2, grade: 7, headTime: 59 / 60, headGrade: 7, held: [] } };
+    const auto = render([mine], 1.6, { auto: 60 });
+    expect(auto.holdBorders.draw.mock.calls[0][0]).toBe('touchhold_break_mine');
+    expect(auto.touches.draw.mock.calls[0][9]).toBeDefined();
+    expect(auto.effects.draw).not.toHaveBeenCalled();
+    const short = { ...hold, end: 1.1, judgement: { time: 1.3, grade: 0, headTime: 1.3, headGrade: 0, held: [] } };
+    const late = render([short], 1.25);
+    expect(late.holdBorders.draw.mock.calls[0][3]).toBe(1);
+    expect(late.touches.draw.mock.calls.at(-1)?.[0]).toBe('touchpoint');
+    expect(render([short], 1.3).holdBorders.draw).not.toHaveBeenCalled();
   });
 
   it('reconstructs early ripples, release, re-press, filled tail and final text on the replay clock', () => {

@@ -85,7 +85,6 @@ export function drawTouchBorders(board, slots) {
 // The body switches the fans to the default material and chooses the on/off
 // border at the first checked frame. A short hold never enters this phase.
 function bodyStarted(note, time, fps) {
-  if (note.mine) return time >= note.time;
   if (!fps) return note.end > note.time + 27 / 60 && time >= note.time + 15 / 60;
   const target = f32(note.time), length = f32(note.end - note.time);
   if (length <= f32(headIgnore + tailIgnore)) return false;
@@ -104,6 +103,7 @@ export function drawTouch(board, note, time, slots, entry) {
   const held = hold && heldAt(note, time);
   const elapsed = f32(f32(time) - f32(note.time));
   const pose = touchPose(elapsed, f32(f32(board.settings.TouchSpeed / 10) * f32(note.speed)));
+  if (!pose && !held) return;
   const id = sensorId(note.area, note.lane);
   let slot = slots.get(id);
   if (!slot) {
@@ -121,7 +121,10 @@ export function drawTouch(board, note, time, slots, entry) {
   }
   if (!pose) return;
   register(slot.queue, entry);
-  const body = hold && bodyStarted(note, time, board.chart?.replay?.frameRate);
+  const fps = board.chart?.replay?.frameRate ?? board.chart?.autoplayFrameRate;
+  // A mine skips BodyCheck. Only MineHeadCheck can change its fan material,
+  // and autoplay can judge its head before that check ever runs.
+  const body = hold && (note.mine ? held : bodyStarted(note, time, fps));
   const scale = board.settings.TouchScale ?? 1;
   const radius = pose.radius * scale;
   const style = variant(note);
