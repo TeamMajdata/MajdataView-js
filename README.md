@@ -14,7 +14,7 @@ pnpm build
 pnpm preview
 ```
 
-`pnpm dev` 启动示例。示例使用本地短音效和 8 个音符，支持播放、拖动、倍速、设置和连击跳转。`pnpm build` 检查类型并在 `example/dist` 构建示例。组件本身按源码导出，无需先构建示例。
+`pnpm dev` 启动示例。示例使用本地短音效和 12 个音符。切换到「输入回放」可查看早按、漏按、长条、烟花、直线和 WiFi。展开「载入在线回放」可按单次游玩 ID 加载自己的回放。`pnpm build` 检查类型并在 `example/dist` 构建示例。组件本身按源码导出，无需先构建示例。
 
 ## 作为 Git 子模块使用
 
@@ -46,6 +46,39 @@ export function Preview() {
 }
 ```
 
+## 播放回放
+
+如果页面已经有这次游玩的谱面、难度和音频，给现有 `MajView` 传 `playRecordId` 即可。播放器请求 `GET /api/maiscore/{playRecordId}/record`，并检查响应里的游玩 ID。部署在 MajdataNet 反向代理后时加上 `replayApiBase="/api3/api"`。示例页可用 `VITE_MMFC_API_BASE` 配置同一个前缀。
+
+**使用单次游玩的 ID。** 可以用成绩提交返回的 `playRecordId`、最近游玩的 `id`，或从最佳成绩的 `modifications` 中选取某一项的 `playRecordId`。最佳成绩的不同指标可能来自不同场次，不能把最佳成绩 ID 直接传给回放接口。
+
+只有游玩 ID 时，可用独立入口 `resolveReplayChart` 先查询成绩详情和谱面信息，用 `levelHash` 匹配 `levelHashes` 中的难度，再把返回值作为组件属性。它支持 `AbortSignal`，示例页的[完整用法](example/Demo.tsx)包含取消请求和错误处理。
+
+```tsx
+import MajView from '@majdata/majview'
+import { resolveReplayChart } from '@majdata/majview/replay'
+
+export async function preparePlay(playRecordId: string, signal: AbortSignal) {
+  const props = await resolveReplayChart(playRecordId, { apiBase: '/api3/api', signal })
+  return <MajView {...props} gestures shortcuts showTimeline />
+}
+```
+
+| 回放来源（从高到低） | 参数 |
+| --- | --- |
+| 宿主已经拿到数据 | `replay` 接受 `OnlinePlayRecord`、事件数组、含 `records` 的对象或每条 6 字节的毫秒格式 `Uint8Array` / `ArrayBuffer`。相同回放请复用同一个对象。 |
+| 宿主提供地址 | `replayUrl` 返回上述 JSON，或以 `application/octet-stream` 返回 6 字节毫秒格式。 |
+| mmfcapi 单次游玩 | `playRecordId` 为 24 位十六进制 ObjectId。`replayApiBase` 默认为 `/api`。 |
+
+不传回放来源时使用自动预览。切换来源会停止当前播放并取消未完成的回放请求。没有上传 IO、数据损坏或版本不受支持时，播放器显示错误并调用 `onReplayError`，避免把无回放的场次显示成全 Perfect。HTTP 错误可通过 `ReplayRequestError.status` 区分，常见的有 400、404 和 500。
+
+### 输入与判定
+
+- 按 MajdataPlay `IORecorder` v1 解释事件。音乐开始为零，预备时间可为负。支持 mmfcapi 的 `timestampTicks`（每秒 10,000,000 tick）和 `timestampMs` 两种 JSON，按字段名换算。`X-Record-Size` 只表示服务器的存储格式。旧版 11 字节记录解为 JSON 后，可播放其中符合 v1 且时间戳为 JavaScript 安全整数的事件。
+- `state` 为 1 表示按下，为 0 表示松开。蓝色标记显示 33 个触区（A、B、合并的 C、D、E），黄色标记显示 8 个外键（128–135）。同一时刻允许松开后重新按下。功能键不判音符。
+- 播放、暂停、拖动、倍速和跳转共用媒体时钟。回放时 `jump.kind = 'combo'` 按第几个结算的音符定位，漏按后显示的连击数会重置。Answer 跟随谱面，判定音、长条持续音和消箭跟随输入。
+- 回放记录只含输入。播放器按 Game 默认 Modern 判定、未镜像、无额外判定偏移、外键与触区分开计算。长条按连续按压区间估计覆盖率。原机帧时序、校准、旋转和其他玩家设置未一并上传，重算的判定、连击和分数可能与原成绩有差异。
+
 ## 接口约定
 
 | 入口 | 内容 |
@@ -53,6 +86,7 @@ export function Preview() {
 | `@majdata/majview` | 默认或具名导出 MajView，另有 MajViewProps、ChartMark、MarkRange、MajViewHost 等 |
 | `@majdata/majview/simai` | readMaidata、parseChart、compileChart |
 | `@majdata/majview/chart-cache` | loadChartText，和播放器共享最近 8 份谱面请求，取消单个调用不会中断其他调用 |
+| `@majdata/majview/replay` | resolveReplayChart、ReplayRequestError 和 GameIORecord、OnlinePlayRecord、ReplayData 类型 |
 | `@majdata/majview/skin` | preloadSkin、defaultCover、skinDirectory 和 DEFAULT_SKIN_BASE |
 
 - `level` 从 0 开始。提供 `chartText` 时优先使用文本，修改文本热更新谱面和打击音。更改难度或音频地址会重新准备播放。谱面编译后会在空闲时预加载音频，首次出声应由用户点击触发。
@@ -63,6 +97,17 @@ export function Preview() {
 
 ## 维护
 
-`pnpm majview:paths` 从工作目录同级 MajdataPlay 读取滑条预制件。可显式传入 `Assets/Prefabs/Game/Slides` 的路径或设置 `MAJDATAPLAY_SLIDES`。新增形状名跟在目录参数之后。输出 `src/core/generated/paths.json` 随库提交。
+Game 的普通 Slide、连段和 Slide Code 在编谱时生成箭头、引导星轨迹和判定区。WiFi 保留预制件的变换。判定字、击中动画、按压光环和烟花按 Game 动画曲线采样，在运行时按谱面时间插值。参考版本为 MajdataPlay `72f365c26` 的 Game 与默认皮肤、`f64c41217` 的 IORecorder，以及 mmfcapi `752301c` 的读取接口。
+
+以下命令从本地 MajdataPlay 重新生成数据，日常构建无需 Unity 或生成依赖。换用其他目录时替换 `../MajdataPlay/Assets`。第一条命令也可用 `MAJDATAPLAY_SLIDES` 指定预制件目录。
+
+```sh
+pnpm majview:paths ../MajdataPlay/Assets/Prefabs/Game/Slides
+node scripts/gen-majview-effects.mjs ../MajdataPlay/Assets
+# 仅重打图集时需要 sharp 0.35.6，可通过 NODE_PATH 指向单独安装它的 node_modules
+node scripts/gen-majview-effect-skin.mjs ../MajdataPlay/Assets
+```
+
+核对 `src/core/generated/{paths,slideTables,effects}.json` 和 `skin/atlas*` 后一起提交。部署更新时也要同步整个 `skin/` 目录，包含新增的判定与绝赞滑条音效。旧自定义皮肤缺少判定字时使用文字兜底。
 
 解析器移植自 MajSimai 3.0.1。日常测试不需要 .NET。重新录制参考数据时使用 .NET 10 SDK 运行 `pnpm simai:golden`，并检查 [测试样本](test/fixtures/simai/README.md) 的变化。
