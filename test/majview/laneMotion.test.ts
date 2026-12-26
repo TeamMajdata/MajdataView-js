@@ -85,6 +85,17 @@ describe('Game TapDrop and stars', () => {
       expect(render({ ...n, mine: true, brk: true }, 0.8).lines[0][0]).toBe('break');
     }
   });
+
+  it('uses the same BreakMaterial clock for simultaneous highlights without tinting the EX overlay', () => {
+    const time = Math.PI / 25 + 0.16 * Math.PI;
+    const first = render({ ...tap, brk: true, ex: true }, time);
+    const second = render({ ...tap, time: 0.9, end: 0.9, brk: true }, time);
+    expect(first.notes[0][9]).toBeCloseTo(1.6 * 0.45);
+    expect(first.notes[0][10]).toBeCloseTo(0.275);
+    expect(second.notes[0].slice(9)).toEqual(first.notes[0].slice(9));
+    expect(first.notes[1][7]).toBe(0xfffe77);
+    expect(first.notes[1][9]).toBeUndefined();
+  });
 });
 
 describe('Game EachLineBinding', () => {
@@ -115,6 +126,16 @@ describe('Game EachLineBinding', () => {
     const pair = compile('1h[4:2]/3h[4:1]');
     expect(render(pair[0], 1.4, 7.5, pair).links[0][4]).toBe(1);
     expect(render(pair[0], 1.5, 7.5, pair).links).toHaveLength(0);
+  });
+
+  it('keeps a late-spawned reverse curve at the inner radius while the taps run through it', () => {
+    const pair = compile('1/3');
+    for (const n of pair) n.judgement = { time: 1.15, grade: 0 };
+    const t = 1 + 4 / 30;
+    const frame = render(pair[0], t, -27, pair, 30);
+    expect(frame.lines[0][4]).toBeCloseTo(0.25, 4);
+    expect(frame.links[0][4]).toBeCloseTo(1.225 / 4.8, 6);
+    expect(render(pair[0], t - 1 / 30, -27, pair, 30).links).toHaveLength(0);
   });
 });
 
@@ -152,5 +173,18 @@ describe('Game HoldDrop', () => {
     expect(radius(middle)).toBeCloseTo(570);
     expect(middle[5] * 84 + 116).toBeCloseTo(142.5);
     expect(render(n, 1.15).notes).toHaveLength(0);
+  });
+
+  it('changes the break body to HoldShine only during an active body and restores it on seek', () => {
+    const n = { ...hold, brk: true, judgement: {
+      time: 2, grade: 4, headTime: 1, headGrade: 7, held: [{ start: 1, end: 1.6 }],
+    } };
+    const on = render(n, 1.4).notes[0];
+    expect(on[0]).toBe('hold_break_onTop');
+    expect(on[9]).toBeCloseTo(0.95 + Math.abs(Math.sin(1.4 * 12.5)) * 0.5);
+    expect(on[10]).toBe(0);
+    expect(render(n, 1.65).notes.some((call) => call[0] === 'hold_offTop')).toBe(true);
+    expect(render(n, 1.05).notes[0][0]).toBe('hold_breakTop');
+    expect(render(n, 1.4).notes[0]).toEqual(on);
   });
 });

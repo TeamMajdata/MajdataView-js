@@ -8,10 +8,23 @@ import { holdSpan } from './timeline.js';
 const f32 = Math.fround;
 const inner = f32(1.225), outer = f32(4.8);
 const rate = f32(NOTE_APPEAR_RATE), initial = f32(1 - f32(rate * inner));
-const leadDistance = 4.8 - 1.225 + 1 / NOTE_APPEAR_RATE;
+const lead = (speed) => f32(f32(initial + f32(outer * rate)) / f32(f32(speed) * rate));
+const admitted = (time, appear) => f32(f32(time) - appear) > f32(-0.15);
 const distance = (elapsed, speed) => f32(f32(elapsed * speed) + outer);
 const endsAt = (n) => n.judgement?.time ?? n.end;
 const isHead = (n) => n.kind === 'star' || !!n.slideHead;
+
+// NoteHelper.GetTapPosition builds each outer anchor in single precision.
+// Running and Arrived scale that vector, including at very high reverse HS.
+const anchors = Array.from({ length: 8 }, (_, i) => {
+  const a = f32((3 - 2 * i) * 0.125 * f32(Math.PI));
+  return { x: f32(f32(Math.cos(a)) * outer), y: -f32(f32(Math.sin(a)) * outer) };
+});
+function notePosition(lane, radius) {
+  if (radius === 122.5) return lanePoint(lane, radius);
+  const point = anchors[lane - 1], ratio = f32(f32(radius / 100) / outer);
+  return { x: f32(point.x * ratio) * 100, y: f32(point.y * ratio) * 100 };
+}
 
 /** NoteLoader links consecutive ring notes after folding. A repeated lane
  * skips the link and starts another binding. EachLineBinding follows a Tap
@@ -46,21 +59,33 @@ export function bindEachLines(notes) {
 
 function drawLines(board, n, time, speed, angle, radius, scaling, star) {
   // Game uses the ordinary guide for a mine, including the slide guide on stars.
-  const key = n.brk ? 'break' : n.each && (!n.mine || (!star && n.kind !== 'hold')) ? 'each'
-    : star ? 'starline' : 'normal';
-  const scale = Math.abs(radius / 480);
+  const each = n.each && (!n.mine || (!star && n.kind !== 'hold'));
+  const key = n.brk ? 'break' : each ? 'each' : star ? 'starline' : 'normal';
+  let scale = Math.abs(f32(f32(radius / 100) / outer));
   board.lines.draw(key, 0, 0, angle, scaling && n.kind === 'hold' ? 0.2552 : scale);
   const binding = board.eachLinks?.get(n);
   if (!binding || time >= binding.until) return;
   // Unlike the notes, CreateEachLine uses signed HS for the pool admission time.
-  if (speed < 0 && time <= n.time - leadDistance / speed - 0.15) return;
+  if (speed < 0) {
+    const appear = f32(f32(n.time) - lead(speed));
+    if (!admitted(time, appear)) return;
+    // If a reverse Tap has already crossed the inner circle on this line's
+    // first frame, EachLineDrop stays in Scaling even as the Tap runs on.
+    if (n.kind !== 'hold' && radius < 122.5) {
+      const fps = board.chart?.replay?.frameRate;
+      const first = fps ? firstSample(appear - 0.15, fps, (at) => admitted(at, appear)) : appear - 0.15;
+      const start = distance(f32(f32(first) - f32(n.time)), f32(speed));
+      if (f32(f32(start * rate) + initial) <= f32(0.3)) return;
+      if (start < inner) scale = 122.5 / 480;
+    }
+  }
   for (const link of binding.links) {
     (board.eachLines ?? board.lines).draw(link.key, 0, 0, link.angle, scale);
   }
 }
 
 function drawTap(board, n, time, speed, angle, radius, scale, star) {
-  const p = lanePoint(n.lane, radius);
+  const p = notePosition(n.lane, radius);
   const base = star ? 'star' : 'tap';
   const style = variant(n);
   const suffix = !n.double ? style : n.mine ? (n.brk ? '_break_double_mine' : '_double_mine') : style + '_double';
@@ -114,18 +139,18 @@ function drawHold(board, n, time, angle, scale, pose) {
   const base = 'hold' + variant(n);
   const state = held ? base + '_on' : 'hold_off';
   const key = body && board.skin.holdSlices[state] ? state : base;
-  const unit = lanePoint(n.lane, 1);
+  const unit = lanePoint(n.lane, 1), p = notePosition(n.lane, center);
   // Hold_End sits below the sliced body, which in turn sits below the EX outline.
   if (endVisible) {
     const end = n.brk ? 'hold_break_end' : n.each && !n.mine ? 'hold_each_end' : 'hold_end';
-    const r = center + (68.25 - size / 2) * scale;
-    board.notes.draw(end, unit.x * r, unit.y * r, angle, scale);
+    const r = (68.25 - size / 2) * scale;
+    board.notes.draw(end, p.x + unit.x * r, p.y + unit.y * r, angle, scale);
   }
   // CustomSkin supplies 58 px top and bottom borders. Only the middle stretches.
   const offset = scale * (size - 58) / 2;
   const brightness = body && held ? 0.95 + Math.abs(Math.sin(time * 12.5)) * 0.5 : 1;
   function drawSlice(texture, r, sy, ex) {
-    const x = unit.x * r, y = unit.y * r;
+    const x = p.x + unit.x * r, y = p.y + unit.y * r;
     if (ex) board.notes.draw(texture, x, y, angle, scale, sy, 1, exTint(n));
     else if (body && held) drawShine(board.notes, texture, x, y, angle, scale, sy, 1, brightness);
     else if (!body && n.brk) drawBreak(board.notes, texture, x, y, angle, scale, sy, 1, time);
@@ -134,9 +159,9 @@ function drawHold(board, n, time, angle, scale, pose) {
   function drawBody(name, ex) {
     const parts = board.skin.holdSlices[name];
     if (!parts) return;
-    drawSlice(name + 'Top', center + offset, scale, ex);
-    drawSlice(name + 'Middle', center, scale * (size - 116) / parts.middle, ex);
-    drawSlice(name + 'Bottom', center - offset, scale, ex);
+    drawSlice(name + 'Top', offset, scale, ex);
+    drawSlice(name + 'Middle', 0, scale * (size - 116) / parts.middle, ex);
+    drawSlice(name + 'Bottom', -offset, scale, ex);
   }
   drawBody(key, false);
   if (n.ex) drawBody('hold_ex', true);
@@ -154,9 +179,8 @@ export function drawLaneNote(board, n, time, speed, entry) {
   const elapsed = f32(f32(time) - f32(n.time));
   const scroll = f32(hold ? Math.abs(speed) : speed);
   if (scroll < 0) {
-    const lead = f32(f32(initial + f32(outer * rate)) / f32(-scroll * rate));
-    const appear = f32(f32(n.time) - Math.max(lead, f32(0.15)));
-    if (f32(f32(time) - appear) <= f32(-0.15)) return;
+    const appear = f32(f32(n.time) - Math.max(lead(-scroll), f32(0.15)));
+    if (!admitted(time, appear)) return;
   }
   const head = distance(elapsed, scroll);
   // Reverse taps start in Running. As they cross the inner circle they keep
