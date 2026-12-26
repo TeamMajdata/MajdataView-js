@@ -12,6 +12,7 @@
   },
   "scripts": {
     "test": "vitest run",
+    "replay:check": "node scripts/check-replay.mjs",
     "simai:golden": "node scripts/gen-simai-golden.mjs",
     "majview:paths": "node scripts/gen-majview-paths.mjs",
     "typecheck": "tsc -p tsconfig.json",
