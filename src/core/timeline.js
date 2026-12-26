@@ -271,6 +271,8 @@ export function scoreAt(entries, index) {
     counts,
     totals,
     combo: score?.combo ?? 0,
+    maxCombo: score?.maxCombo ?? 0,
+    comboState: score?.comboState ?? 0,
     dxScore: score?.dxScore ?? 0,
     ...replayAccuracy(score, totals),
   };

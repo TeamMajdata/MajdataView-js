@@ -1,6 +1,9 @@
 /** 一次判定后的成绩快照。前缀保留整数分，跳转时再按整张谱面的总分计算达成率。 */
 export type ReplayScore = Readonly<{
   combo: number;
+  maxCombo: number;
+  /** GameResult.ComboState as stored by mmfcapi: None, FC, FC+, AP or AP+. */
+  comboState: 0 | 1 | 2 | 3 | 4;
   dxScore: number;
   base: number;
   classicBonus: number;
@@ -27,19 +30,27 @@ const POINTS = [
 /** 按结算顺序每个音符调用一次。地雷躲开或踩中也按最终等级计分。 */
 export function createScoreAccumulator() {
   let combo = 0, dxScore = 0, base = 0, classicBonus = 0, deluxeBonus = 0;
+  let maxCombo = 0, worstBand = 0, breaks = 0;
   return (category: number, grade: number): ReplayScore => {
     const band = Math.abs(grade - 7);
     const [normal, brk, classic, deluxe, dx] = POINTS[band];
     combo = band === 7 ? 0 : combo + 1;
+    maxCombo = Math.max(combo, maxCombo);
+    worstBand = Math.max(band, worstBand);
     dxScore += dx;
     if (category === BREAK) {
+      breaks++;
       base += brk;
       classicBonus += classic;
       deluxeBonus += deluxe;
     } else {
       base += normal * WEIGHTS[category];
     }
-    return { combo, dxScore, base, classicBonus, deluxeBonus };
+    // ObjectCounter.GetPlayRecord tests IsTheoretical on the Break subset.
+    // This requires at least one Break. Ordinary Perfect 2/3 still allow AP+.
+    const comboState = worstBand === 7 ? 0 : worstBand === 6 ? 1 : worstBand >= 3 ? 2
+      : breaks > 0 && classicBonus === 100 * breaks ? 4 : 3;
+    return { combo, maxCombo, comboState, dxScore, base, classicBonus, deluxeBonus };
   };
 }
 

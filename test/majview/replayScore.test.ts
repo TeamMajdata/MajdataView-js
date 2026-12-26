@@ -34,6 +34,17 @@ describe('replay scoring (MajdataPlay ObjectCounter)', () => {
     expect(createScoreAccumulator()(0, 7)).toEqual(history[0]);
   });
 
+  it('distinguishes the uploaded combo state from the current and maximum streaks', () => {
+    const add = createScoreAccumulator();
+    // GetPlayRecord checks only the Break subset for theoretical scores.
+    const snapshots = [
+      add(0, 7), add(0, 5), add(4, 7), add(4, 8), add(1, 10), add(2, 1), add(3, 14), add(0, 7),
+    ];
+    expect(snapshots.map((s) => s.comboState)).toEqual([3, 3, 4, 3, 2, 1, 0, 0]);
+    expect(snapshots.at(-1)).toMatchObject({ combo: 1, maxCombo: 6, dxScore: 14 });
+    expect(scoreAt([], 0)).toMatchObject({ combo: 0, maxCombo: 0, comboState: 0 });
+  });
+
   it('uses full chart totals at every prefix and shares a single DX bonus point across breaks', () => {
     const add = createScoreAccumulator();
     const totals = [1, 1, 1, 1, 2];
