@@ -191,14 +191,24 @@ export async function readReplayJson(response: Response) {
   }
 }
 
-/** Shared by the player and the offline score check. A best score can mix several plays. */
+type ScoreIdentity = { id?: string; playRecordId?: string; hasRecord?: boolean; modifications?: unknown[] };
+
+/** A best score can mix several plays. Only an individual score names a recording. */
+export function isIndividualPlay(score: ScoreIdentity | null) {
+  if (typeof score?.id !== 'string' || !score.id || score.modifications != null) return false;
+  // The current API uses id + hasRecord. Older builds repeat id as playRecordId.
+  if (score.playRecordId == null) return typeof score.hasRecord === 'boolean';
+  return typeof score.playRecordId === 'string' && score.playRecordId.toLowerCase() === score.id.toLowerCase();
+}
+
+/** Shared by the player and the score check. */
 export async function lookupReplay(playRecordId: string, apiBase?: string, signal?: AbortSignal) {
   const base = replayApiRoot(playRecordId, apiBase);
   const result = await fetch(`${base}/maiscore/by-id/${playRecordId}`, { signal });
   if (!result.ok) throw new ReplayRequestError(result.status);
   const score = await readReplayJson(result);
   signal?.throwIfAborted();
-  if (typeof score?.playRecordId !== 'string' || score.playRecordId.toLowerCase() !== playRecordId.toLowerCase()) {
+  if (!isIndividualPlay(score) || score.id.toLowerCase() !== playRecordId.toLowerCase()) {
     throw Error('请从最佳成绩的 modifications 中选择一次游玩的 playRecordId');
   }
   // Older APIs omit this flag. Only an explicit false rules out a recording.

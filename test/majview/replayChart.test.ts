@@ -46,6 +46,29 @@ it('skips chart requests for a confirmed missing replay and accepts an available
   expect(request).toHaveBeenCalledTimes(3);
 });
 
+it('uses the single-play id when by-id omits the redundant playRecordId', async () => {
+  const current = { id, chartId: score.chartId, levelHash: score.levelHash };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...current, hasRecord: false }))
+    .mockResolvedValueOnce(Response.json({ ...current, hasRecord: true }))
+    .mockResolvedValueOnce(Response.json(info));
+  vi.stubGlobal('fetch', request);
+  await expect(resolveReplayChart(id)).rejects.toMatchObject({ status: 404 });
+  await expect(resolveReplayChart(id)).resolves.toMatchObject({ level: 4, playRecordId: id });
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('rejects an aggregate or conflicting identifiers even with a recording flag', async () => {
+  for (const response of [
+    { ...score, modifications: [] }, { ...score, id: '0'.repeat(24) }, { ...score, playRecordId: '0'.repeat(24) },
+  ]) {
+    const request = vi.fn().mockResolvedValue(Response.json({ ...response, hasRecord: true }));
+    vi.stubGlobal('fetch', request);
+    await expect(resolveReplayChart(id)).rejects.toThrow('playRecordId');
+    expect(request).toHaveBeenCalledOnce();
+  }
+});
+
 it('handles a deleted chart, missing media and an aborted lookup', async () => {
   const request = vi.fn().mockResolvedValueOnce(Response.json(score)).mockResolvedValueOnce(new Response(null, { status: 404 }))
     .mockResolvedValueOnce(Response.json(score)).mockResolvedValueOnce(Response.json({ ...info, resources: {} }))
