@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packNoteRings } from './pack-note-rings.mjs';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const skin = fileURLToPath(new URL('../skin/', import.meta.url));
@@ -55,6 +56,13 @@ await include(join(source, 'StarSkins'), /^star(?:_break|_each|_ex)?(?:_double)?
 await include(join(source, 'JudgeTextSkins'), /^judge_text_(?:perfect|great|good|miss|break_\d+(?:_shine)?)$/);
 await include(join(source, 'SlideOKSkins'), /^(?:just|miss|toofast)_(?:str|curv|wifi)_/);
 await include(join(source, 'HoldSkins'), /^hold(?:_(?:break|each))?(?:_on)?$|^hold_(?:off|ex)$/);
+await include(join(source, 'TapSkins'), /^tap(?:_each|_break|_ex)?$/);
+await include(join(source, 'TouchSkins'), /^(?:touch|touch_each|touch_point(?:_each)?|touch_just|touch_border_[23](?:_each)?)$/, {
+  touch: 'touch_01', touch_each: 'toucheach_01',
+  touch_point: 'touchpoint', touch_point_each: 'toucheachpoint', touch_just: 'touchjust',
+  touch_border_2: 'touchborder_02', touch_border_3: 'touchborder_03',
+  touch_border_2_each: 'toucheachborder_02', touch_border_3_each: 'toucheachborder_03',
+});
 await include(join(source, 'TouchHoldSkins'), /^touchhold_(?:break_)?(?:[0-3]|border|off)$/);
 await include(join(assets, 'Sprites'), /^Circle$/, { Circle: 'feedback_circle' });
 await include(join(assets, 'Sprites/Game/EffectSprites'), /^(?:Hex|Star)(?:_Green|_Pink)?$/, {
@@ -112,5 +120,6 @@ for (const [index, sprites] of wifi) {
   }
   await sharp(data, { raw: info }).webp({ lossless: true }).toFile(file);
 }
+await packNoteRings(sharp, skin, source, atlas);
 writeFileSync(atlasPath, JSON.stringify(atlas) + '\n');
 console.log(`Packed ${images.length} Game sprites and ${aliases.length} aliases in atlas-${page}.webp (${width}x${height})`);
