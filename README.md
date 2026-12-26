@@ -50,7 +50,7 @@ export function Preview() {
 
 如果页面已经有这次游玩的谱面、难度和音频，给现有 `MajView` 传 `playRecordId` 即可。播放器请求 `GET /api/maiscore/{playRecordId}/record`，并检查响应里的游玩 ID。部署在 MajdataNet 反向代理后时加上 `replayApiBase="/api3/api"`。示例页可用 `VITE_MMFC_API_BASE` 配置同一个前缀。
 
-**使用单次游玩的 ID。** 可以用成绩提交返回的 `playRecordId`、最近游玩的 `id`，或从最佳成绩的 `modifications` 中选取某一项的 `playRecordId`。最佳成绩的不同指标可能来自不同场次，不能把最佳成绩 ID 直接传给回放接口。
+**使用单次游玩的 ID。** 可以用成绩提交返回的 `playRecordId`、最近游玩或单次成绩详情的 `id`，或从最佳成绩的 `modifications` 中选取 `hasRecord: true` 的一项并使用其 `playRecordId`。最佳成绩的不同指标可能来自不同场次，不能把最佳成绩 ID 直接传给回放接口。单次成绩的 `hasRecord` 为 false 时，`resolveReplayChart` 会提前报告 404。旧接口没有该字段时仍可用 `playRecordId`。
 
 只有游玩 ID 时，可用独立入口 `resolveReplayChart` 先查询成绩详情和谱面信息，用 `levelHash` 匹配 `levelHashes` 中的难度，再把返回值作为组件属性。它支持 `AbortSignal`，示例页的[完整用法](example/Demo.tsx)包含取消请求和错误处理。
 
@@ -74,10 +74,27 @@ export async function preparePlay(playRecordId: string, signal: AbortSignal) {
 
 ### 输入与判定
 
-- 按 MajdataPlay `IORecorder` v1 解释事件。音乐开始为零，预备时间可为负。支持 mmfcapi 的 `timestampTicks`（每秒 10,000,000 tick）和 `timestampMs` 两种 JSON，按字段名换算。`X-Record-Size` 只表示服务器的存储格式。旧版 11 字节记录解为 JSON 后，可播放其中符合 v1 且时间戳为 JavaScript 安全整数的事件。
+- 按 MajdataPlay `IORecorder` v1 解释事件。音乐开始为零，预备时间可为负。mmfcapi 当前的 6 字节记录返回 `timestampMs`，旧版 11 字节记录返回 `timestampTicks`（每秒 10,000,000 tick）。View 按 JSON 字段名换算，也支持早期以 ticks 返回的 6 字节记录。`X-Record-Size` 只表示存储格式。缺少单位标记且被服务端按毫秒读取的历史数据无法自动纠正。
 - `state` 为 1 表示按下，为 0 表示松开。蓝色标记显示 33 个触区（A、B、合并的 C、D、E），黄色标记显示 8 个外键（128–135）。同一时刻允许松开后重新按下。功能键不判音符。
 - 播放、暂停、拖动、倍速和跳转共用媒体时钟。回放时 `jump.kind = 'combo'` 按第几个结算的音符定位，漏按后显示的连击数会重置。Answer 跟随谱面，判定音、长条持续音和消箭跟随输入。
-- 回放记录只含输入。播放器按 Game 默认 Modern 判定、未镜像、无额外判定偏移、外键与触区分开计算。长条按连续按压区间估计覆盖率。原机帧时序、校准、旋转和其他玩家设置未一并上传，重算的判定、连击和分数可能与原成绩有差异。
+- 默认按事件时间判定，长条按连续按压区间估计覆盖率。Tap 可以使用同一时刻的第二次按下，Slide 只检查此时最终的触区状态。
+- 已知 Game 更新频率时可传 `replayFrameRate={120}`，或在示例页切换「判定采样」。支持 1 到 1000 Hz，包含 59.94 等小数。以音乐起点为第 0 帧，按 Game 顺序采样输入、处理长条宽容期、消箭和延迟结算。切换采样复用原输入和当前播放位置，不改变倍速。
+- 回放只含输入。播放器使用桌面默认 Modern 判定、未镜像、无额外判定偏移、外键与触区分开计算。原机帧时序、自动音频校准、旋转和其他玩家设置未一并上传，指定更新频率时也可能与原成绩有差异。
+
+### 整场核对
+
+用单次游玩 ID 读取成绩、输入记录和对应难度的谱面文本。命令不下载音乐和视频。默认服务为 `https://majdata.net/api3/api`，也可用 `--api` 或环境变量 `VITE_MMFC_API_BASE` 指定完整地址。
+
+```sh
+pnpm replay:check "$PLAY_ID"
+pnpm replay:check "$PLAY_ID" --api http://localhost:34613/api --fps 120 --trace view.json
+pnpm replay:check "$PLAY_ID" --fps 120 --record record.json --reference game.json
+```
+
+- `--record` 接受已保存的同场 `/record` JSON，成绩和谱面仍从服务端获取。`--trace` 新建一份逐音符结果，省略玩家资料、游玩 ID 和原始输入。
+- `scoreMatched` 核对单次成绩的 `dxScore`、`comboState` 与两种达成率。达成率容差为 0.00000001 个百分点。`comboState` 表示未全连、FC、FC+、AP 或 AP+。末尾连击、最大连击和 0–14 档判定数量由 View 重算。
+- 服务端没有逐音符结算数据。提供独立的 `--reference` 后，`comparison` 才会逐项核对判定、长条头判、结算时间、消箭、连击和 DX 分数。时间容差为 20 微秒，`first` 是第一个不一致的谱面音符下标，从 0 开始。退出码 0 表示所选检查通过，1 表示有差异或编谱警告，2 表示读取或参数错误。
+- 参考格式见 [Game 120 Hz 样本](test/fixtures/replay/game-120.json)。该样本使用 [示例的合成输入](example/replay.ts) 和隔离运行的 MajdataPlay C# 判定与计分代码，难度哈希为测试占位值。`notes` 按编谱顺序排列，每项的 `time` 是结算秒，`combo` 和 `dxScore` 是该次结算后的累计值。`slideProgress` 记录每次消箭的秒数和累计隐藏数量。
 
 ## 接口约定
 
@@ -97,7 +114,7 @@ export async function preparePlay(playRecordId: string, signal: AbortSignal) {
 
 ## 维护
 
-Game 的普通 Slide、连段和 Slide Code 在编谱时生成箭头、引导星轨迹和判定区。WiFi 保留预制件的变换。判定字、击中动画、按压光环和烟花按 Game 动画曲线采样，在运行时按谱面时间插值。参考版本为 MajdataPlay `72f365c26` 的 Game 与默认皮肤、`f64c41217` 的 IORecorder，以及 mmfcapi `752301c` 的读取接口。
+Game 的普通 Slide、连段和 Slide Code 在编谱时生成箭头、引导星轨迹和判定区。WiFi 保留预制件的变换。判定字、击中动画、按压光环和烟花按 Game 动画曲线采样，在运行时按谱面时间插值。参考版本为 MajdataPlay `72f365c26` 的 Game 与默认皮肤、`f64c41217` 的 IORecorder，以及 mmfcapi `e5a27dd` 的读取接口和 `a41f38b` 的回放标记。
 
 以下命令从本地 MajdataPlay 重新生成数据，日常构建无需 Unity 或生成依赖。换用其他目录时替换 `../MajdataPlay/Assets`。第一条命令也可用 `MAJDATAPLAY_SLIDES` 指定预制件目录。
 
