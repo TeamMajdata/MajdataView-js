@@ -184,7 +184,10 @@ export class Board {
     this.touches = new Layer(this.root, skin);
     this.effects = new Layer(this.root, skin);
     this.judges = new Layer(this.root, skin);
-    this.judgeFallbacks = addJudgeFallbacks(skin, (canvas) => Texture.from(canvas, true));
+    addJudgeFallbacks(skin, (canvas) => {
+      const { source } = Texture.from(canvas, true);
+      return (y, height) => new Texture({ source, frame: new Rectangle(0, y, canvas.width, height) });
+    });
     this.layers = [this.base, this.trails, this.stars, this.slideOk, this.lines, this.notes, this.holdBorders, this.touches, this.effects, this.judges];
     this.visible = [];
     this.fireLayer = new Container();
@@ -561,7 +564,6 @@ export class Board {
     this.glows.finish();
   }
   destroy() {
-    for (const texture of this.judgeFallbacks) texture.destroy(true);
     this.rays.shader.destroy();
     this.rays.geometry.destroy();
     for (const geometry of Object.values(this.skin.rings)) geometry.destroy();

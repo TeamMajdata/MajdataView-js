@@ -93,15 +93,22 @@ export function drawJudgement(board, note, p, time, entry) {
   if (a[2]) board.judges.draw('judge_text_break_2600_shine', x, y, angle, scale, scale, alpha);
 }
 
-// Older custom atlases don't contain judgment text. Build missing labels once
-// per board instead of drawing the similarly named 1080px note guides.
-export function addJudgeFallbacks(skin, textureFrom) {
-  const textures = [];
-  function add(key, text, color) {
-    if (skin[key]) return;
+// Older custom atlases don't contain judgment text. Use one lazily built,
+// fixed-size sheet shared across boards, just like the other cached sheets.
+const colors = { perfect: '#ffe555', great: '#ff87d7', good: '#8fff96', miss: '#aaa8ba' };
+const labels = [
+  ...Object.entries(colors).map(([grade, color]) => ['judge_text_' + grade, grade.toUpperCase(), color]),
+  ...BREAK_POINTS.map((points, i) => ['judge_text_break_' + points, points ? String(points) : 'MISS', colors[GRADES[i]]]),
+  ['judge_text_break_2600_shine', '2600', '#ffffff'],
+];
+let fallbackLabels;
+export function addJudgeFallbacks(skin, createSheet) {
+  if (labels.every(([key]) => skin[key])) return;
+  if (!fallbackLabels) {
+    const rowHeight = 82;
     const canvas = document.createElement('canvas');
     canvas.width = 224;
-    canvas.height = 82;
+    canvas.height = labels.length * rowHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.font = 'italic 900 38px Arial, sans-serif';
@@ -110,14 +117,14 @@ export function addJudgeFallbacks(skin, textureFrom) {
     ctx.lineJoin = 'round';
     ctx.lineWidth = 6;
     ctx.strokeStyle = '#271938';
-    ctx.strokeText(text, 112, 36, 208);
-    ctx.fillStyle = color;
-    ctx.fillText(text, 112, 36, 208);
-    skin[key] = textureFrom(canvas);
-    textures.push(skin[key]);
+    labels.forEach(([, text, color], i) => {
+      const y = i * rowHeight + 36;
+      ctx.strokeText(text, 112, y, 208);
+      ctx.fillStyle = color;
+      ctx.fillText(text, 112, y, 208);
+    });
+    const frame = createSheet(canvas);
+    fallbackLabels = labels.map((_, i) => frame(i * rowHeight, rowHeight));
   }
-  const colors = { perfect: '#ffe555', great: '#ff87d7', good: '#8fff96', miss: '#aaa8ba' };
-  for (const [grade, color] of Object.entries(colors)) add('judge_text_' + grade, grade.toUpperCase(), color);
-  BREAK_POINTS.forEach((points, i) => add('judge_text_break_' + points, points ? String(points) : 'MISS', colors[GRADES[i]]));
-  return textures;
+  labels.forEach(([key], i) => { skin[key] ??= fallbackLabels[i]; });
 }

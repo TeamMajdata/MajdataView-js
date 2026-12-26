@@ -198,16 +198,21 @@ describe('Game judgment effects', () => {
   });
 
   it('packs the entire default grade set and provides old skin labels without guide collisions', () => {
-    expect(addJudgeFallbacks(atlas.sprites, () => { throw Error('missing default texture'); })).toEqual([]);
+    const create = vi.fn((canvas: HTMLCanvasElement) => (y: number, height: number) => ({ canvas, y, height }));
+    addJudgeFallbacks(atlas.sprites, create);
+    expect(create).not.toHaveBeenCalled();
     const old: Record<string, unknown> = { normal: 'guide', break: 'guide' };
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockReturnValue({ strokeText: vi.fn(), fillText: vi.fn() } as unknown as CanvasRenderingContext2D);
     try {
-      const fallbacks = addJudgeFallbacks(old, (canvas: HTMLCanvasElement) => canvas);
-      expect(fallbacks).toHaveLength(12);
+      addJudgeFallbacks(old, create);
+      const other = { judge_text_good: 'custom' } as Record<string, unknown>;
+      addJudgeFallbacks(other, create);
+      expect(create).toHaveBeenCalledTimes(1);
       expect(old.normal).toBe('guide');
-      expect(old.judge_text_perfect).toBeInstanceOf(HTMLCanvasElement);
-      expect(old.judge_text_break_2600).toBeInstanceOf(HTMLCanvasElement);
+      expect(old.judge_text_perfect).toMatchObject({ y: 0, height: 82 });
+      expect(old.judge_text_break_2600).toBe(other.judge_text_break_2600);
+      expect(other.judge_text_good).toBe('custom');
     } finally {
       context.mockRestore();
     }
