@@ -6,7 +6,8 @@ const decoded = new WeakMap();
 function audioBuffer(context, url, signal) {
   let cache = decoded.get(context);
   if (!cache) decoded.set(context, (cache = new Map()));
-  const key = String(url);
+  // A replay may use the same file as a relative track URL and an absolute sample URL.
+  const key = new URL(url, document.baseURI).href;
   let pending = cache.get(key);
   if (!pending) {
     // 不把调用方的 signal 传下去：一个调用方取消了，别的还可能在等同一份音频

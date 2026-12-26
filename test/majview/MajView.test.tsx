@@ -226,22 +226,27 @@ it('rewinds to the new lead-in on a simultaneous local replay switch and stop', 
   expect(board.render).toHaveBeenLastCalledWith(-3.25);
 });
 
-it('uses the selected replay speed when idle audio preloading finishes', async () => {
+it('preloads the demo clock once and applies the selected replay speed', async () => {
   vi.stubGlobal('AudioContext', class {
     close() {}
     createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
     async decodeAudioData() { return { duration: 10 }; }
   });
-  vi.stubGlobal('fetch', async () => new Response(new Uint8Array(1)));
+  const fetch = vi.fn(async (_url: string | URL) => new Response(new Uint8Array(1)));
+  vi.stubGlobal('fetch', fetch);
   const load = vi.spyOn(Transport, 'load');
   try {
-    await act(async () => root.render(<MajView {...props} replay={replay} rate={1.5} />));
+    await act(async () => root.render(
+      <MajView {...props} skinBase="/" trackUrl="/clock.mp3" replay={replay} rate={1.5} />,
+    ));
     await act(async () => {
       idle();
       await load.mock.results[0].value;
     });
     const transport = await load.mock.results[0].value;
     expect(transport.rate).toBe(1.5);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/clock.mp3'))).toHaveLength(1);
+    expect(transport.song).toBe(transport.samples.clock);
   } finally {
     load.mockRestore();
   }
