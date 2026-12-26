@@ -248,9 +248,11 @@ export function scoreTimeline(notes) {
   const counts = [0, 0, 0, 0, 0];
   const add = createScoreAccumulator();
   return notes
-    .map((n) => ({
+    .map((n, index) => ({
+      index,
       time: judgementTime(n),
-      order: updateOrder[n.kind],
+      pool: updateOrder[n.kind],
+      order: n.judgement?.order ?? index,
       grade: n.judgement?.grade ?? 7,
       category: n.brk
         ? 4
@@ -262,10 +264,10 @@ export function scoreTimeline(notes) {
               ? 3
               : 0,
     }))
-    .sort((a, b) => a.time - b.time || a.order - b.order)
+    .sort((a, b) => a.time - b.time || a.pool - b.pool || a.order - b.order)
     .map((entry) => {
       counts[entry.category]++;
-      return { time: entry.time, counts: [...counts], score: add(entry.category, entry.grade) };
+      return { index: entry.index, time: entry.time, counts: [...counts], score: add(entry.category, entry.grade) };
     });
 }
 export function scoreAt(entries, index) {

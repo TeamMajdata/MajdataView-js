@@ -40,6 +40,8 @@ export interface ReplayJudgement {
   time: number;
   /** MajdataPlay JudgeGrade, from Miss (0) through Perfect (7) to TooFast (14). */
   grade: number;
+  /** Order of ReportResult inside the sampled note pool, for simultaneous hits. */
+  order?: number;
   headTime?: number;
   headGrade?: number;
   held?: ReplayPress[];

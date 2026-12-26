@@ -69,6 +69,16 @@ describe('replay scoring (MajdataPlay ObjectCounter)', () => {
 });
 
 describe('score timeline', () => {
+  it('uses the actual report order when a recycled lane slot finishes before a simultaneous miss', () => {
+    const scores = scoreTimeline([
+      { kind: 'star', judgement: { time: 13, grade: 0, order: 2 } },
+      { kind: 'tap', judgement: { time: 13, grade: 7, order: 1 } },
+    ]);
+    expect(scores[0].index).toBe(1);
+    expect(scoreAt(scores, 1)).toMatchObject({ combo: 1, dxScore: 3 });
+    expect(scoreAt(scores, 2)).toMatchObject({ combo: 0, dxScore: 3 });
+  });
+
   it('applies same-time misses in Game updater order, independent of the scoring category', () => {
     // A long note can appear first in the chart but end together with a new tap.
     const scores = scoreTimeline([
