@@ -18,12 +18,13 @@ export function sensorPoint(area, lane) {
 // so that rounding at transitions does not move an arrow by a whole step.
 const radius = 4.8;
 const spacing = radius * Math.PI / 32;
+const verticalLimit = Math.sin(Math.PI / 8);
 const middleRadius = radius * Math.cos(3 * Math.PI / 8);
 const sideRatio = Math.cos(Math.PI / 8) / 2;
 const sideRadius = radius * sideRatio;
 const origin = { x: 0, y: 0 };
 const upper = (lane) => [7, 8, 1, 2].includes(lane);
-const pixels = ({ x, y }) => ({ x: x * 100, y: y * 100 });
+const pixels = ({ x, y, angle }) => ({ x: x * 100, y: y * 100, angle });
 const polar = (center, r, angle) => ({ x: center.x + r * Math.cos(angle), y: center.y + r * Math.sin(angle) });
 const node = (id, r = radius) => polar(origin, r, Math.PI * (id / 4 - 5 / 8));
 
@@ -38,27 +39,38 @@ function arc(center, r, angle, sweep) {
 
 // Sample by path distance. The skin's unrotated arrow points to the left.
 export function slidePoint(part, distance) {
-  const t = distance / part.length;
+  return pixels(sample(part, distance / part.length));
+}
+
+function sample(part, t) {
   if (part.center) {
     const angle = part.angle + t * part.sweep;
     const direction = angle + Math.sign(part.sweep) * Math.PI / 2;
-    return { ...pixels(polar(part.center, part.r, angle)), angle: direction - Math.PI };
+    // Resolve nearly vertical vectors against the vertical axis. On a
+    // U-turn two adjacent samples can describe the same point to float
+    // precision, so a last-bit difference can change the chord direction.
+    const x = Math.cos(angle);
+    const y = Math.abs(x) < verticalLimit ? Math.cos(angle - Math.PI / 2) : Math.sin(angle);
+    return { x: part.center.x + part.r * x, y: part.center.y + part.r * y, angle: direction - Math.PI };
   }
   const { a, b } = part;
-  return { x: 100 * (a.x + t * (b.x - a.x)), y: 100 * (a.y + t * (b.y - a.y)), angle: part.direction - Math.PI };
+  return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), angle: part.direction - Math.PI };
 }
 
-function phase(p, center) {
+function phase(p, center, innerRadius = 0) {
   const x = p.x - center.x, y = p.y - center.y;
   // At a transfer into the outer ring the circle centres are one key
   // apart. Resolve near-diagonal directions relative to 45 degrees so the
   // last smooth step lands on the same side of the joint as in Game.
   const ax = Math.abs(x), ay = Math.abs(y);
+  if (innerRadius && x > 2 * ay) return Math.asin(y / innerRadius);
   if (center !== origin && ax * 2 > ay && ay * 2 > ax) {
-    const offset = Math.atan((ay - ax) / (ay + ax));
+    const offset = Math.atan(2 * ay / (ay + ax) - 1);
     return Math.sign(y) * (x >= 0 ? eighth + offset : 3 * eighth - offset);
   }
-  if (x >= 0 || center !== origin) return Math.atan2(y, x);
+  // Keep the sign of zero for a horizontal chord through C. Unity's
+  // coordinate system has the opposite y direction.
+  if (x >= 0 || center !== origin) return -Math.atan2(center.y - p.y, x);
   // Reduce left-side ring angles against their nearest axis. A last-bit
   // difference at an exact key changes whether a force-aligned joint has an arrow.
   if (Math.abs(y) > Math.abs(x)) return Math.sign(y) * (Math.PI / 2 - Math.atan(x / Math.abs(y)));
@@ -66,7 +78,9 @@ function phase(p, center) {
 }
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const turn = 2 * Math.PI;
-const wrapAngle = (angle) => angle - turn * Math.round(angle / turn);
+// Preserve both endpoints of the principal interval, as IEEERemainder does.
+const wrapAngle = (angle) => Math.abs(angle) <= Math.PI ? angle : angle - turn * Math.round(angle / turn);
+
 function circle(id, sign) {
   const center = id === 0 || id === 9 ? origin : polar(origin, sideRadius, Math.PI * (id / 4 - 3 / 4));
   const r = id === 0 ? middleRadius : id === 9 ? radius : sideRadius;
@@ -79,8 +93,23 @@ function tangent(p, orbit, sign) {
   const d = distance(p, orbit.center);
   if (Math.abs(d - orbit.r) < 0.1) return null;
   if (d < orbit.r) throw Error('Slide Code node inside orbit ' + orbit.id);
-  const tangentLength = Math.sqrt(d * d - orbit.r * orbit.r);
-  return wrapAngle(phase(p, orbit.center) + sign * Math.atan2(tangentLength, orbit.r));
+  // Use the half-angle to avoid subtracting two nearly equal squares.
+  const cos = orbit.r / d;
+  const delta = 2 * Math.atan2(Math.sqrt(1 - cos), Math.sqrt(1 + cos));
+  const angle = p.x >= orbit.center.x
+    ? -Math.atan2(orbit.center.y - p.y, p.x - orbit.center.x)
+    : phase(p, orbit.center);
+  return wrapAngle(angle + sign * delta);
+}
+
+// At the left edge, reduce the sine around ±π, retaining the low part
+// lost when π is represented as a double. It matters when a later transfer
+// adjusts the step to end exactly at the next arc.
+function tangentPoint({ center, r }, angle) {
+  if (Math.abs(angle) < 3 * eighth) return polar(center, r, angle);
+  const d = Math.PI - Math.abs(angle);
+  const sine = Math.sign(angle) * (Math.sin(d) + Math.cos(d) * Math.sin(Math.PI));
+  return { x: center.x + r * Math.cos(angle), y: center.y + r * sine };
 }
 
 // The transfer circle is internally tangent to both a side circle and the
@@ -97,13 +126,14 @@ function pathParts(code) {
   let point = node(Number(code[0]));
   let orbit = null;
   function lineTo(target) {
-    if (distance(point, target) > 0.000001) parts.push(line(point, target));
+    if (distance(point, target) < 0.000001) return;
+    parts.push(line(point, target));
     point = target;
   }
   function arcTo(circle, end, skipZero = false) {
     const { center, sign } = circle;
     const r = distance(point, center);
-    let start = phase(point, center);
+    let start = phase(point, center, circle.id < 9 ? r : 0);
     end = wrapAngle(end);
     const delta = end - start;
     // Equal tangent points normally imply one full loop, e.g. 5q8 or 8p5.
@@ -118,7 +148,8 @@ function pathParts(code) {
   function transfer(a, b) {
     if (a.sign !== b.sign) throw Error('Slide Code orbit direction mismatch');
     if (a.id === b.id) {
-      arcTo(a, phase(point, a.center));
+      // A full revolution leaves the original tangent point untouched.
+      parts.push(arc(a.center, distance(point, a.center), phase(point, a.center), a.sign * turn));
     } else if (a.id === 9 || b.id === 9) {
       const out = b.id === 9;
       const side = out ? a : b;
@@ -133,7 +164,17 @@ function pathParts(code) {
       if (out) parts.at(-1).smoothAlign = true;
     } else {
       // External common tangent between two side circles or one and the centre.
-      const angle = phase(b.center, a.center) - a.sign * Math.acos((a.r - b.r) / distance(a.center, b.center));
+      const dx = b.center.x - a.center.x, dy = b.center.y - a.center.y;
+      const diff = distance(point, a.center) - b.r;
+      let angle;
+      if (Math.abs(diff) < 0.0001) {
+        angle = Math.atan2(-a.sign * dx, a.sign * dy);
+      } else {
+        const sign = diff > 0 ? -1 : 1;
+        const cos = Math.abs(diff) / Math.hypot(dx, dy);
+        const start = Math.atan2(-sign * dy, -sign * dx);
+        angle = wrapAngle(start + a.sign * sign * Math.acos(cos));
+      }
       arcTo(a, angle);
       lineTo(polar(b.center, b.r, angle));
     }
@@ -146,7 +187,7 @@ function pathParts(code) {
       if (orbit) transfer(orbit, next);
       else {
         const angle = tangent(point, next, next.sign);
-        if (angle !== null) lineTo(polar(next.center, next.r, angle));
+        if (angle !== null) lineTo(tangentPoint(next, angle));
         else if (id === 9 && parts.length) parts.at(-1).forceAlign = true;
       }
       orbit = next;
@@ -154,9 +195,12 @@ function pathParts(code) {
       // B nodes lie inside the touch notes. K is a final A node.
       const target = command === 'C' ? origin : node(id, command === 'B' ? middleRadius / Math.cos(Math.PI / 8) : radius);
       if (orbit) {
-        const angle = tangent(target, orbit, -orbit.sign);
+        const angle = tangent(target, { ...orbit, r: distance(point, orbit.center) }, -orbit.sign);
         arcTo(orbit, angle ?? phase(target, orbit.center));
         orbit = null;
+        // An arc ending on the rim goes straight into the next part.
+        // Replacing its computed endpoint by an ideal node changes its radius.
+        if (angle === null) continue;
       }
       lineTo(target);
     }
@@ -169,11 +213,16 @@ function regularShape(code, end) {
   const parts = pathParts(code);
   const length = parts.reduce((sum, part) => sum + part.length, 0);
   if (!(length > 0) || !Number.isFinite(length)) throw Error('Invalid slide length ' + code);
-  const first = { ...slidePoint(parts[0], 0), distance: 0 };
+  let prev = sample(parts[0], 0);
+  const first = { ...pixels(prev), distance: 0 };
   const tail = parts.at(-1);
   const last = { ...slidePoint(tail, tail.length), distance: length * 100 };
   const bars = [];
   let index = 0, offset = 0, roundedEnd = false;
+  // ParametricSlidePath first normalizes against the entire path, then
+  // converts the fraction into the local parameter of each part.
+  let accumulated = 0;
+  const fractions = parts.map((part) => (accumulated += part.length) / length);
   let stepIndex = 0, boundary = parts[0].length, step = spacing;
   for (let distance = 0; ; ) {
     let next = distance + step;
@@ -198,15 +247,16 @@ function regularShape(code, end) {
       roundedEnd = distance < length;
       break;
     }
-    while (distance > offset + parts[index].length) offset += parts[index++].length;
+    const t = distance / length;
+    while (t > fractions[index]) offset = fractions[index++];
     const part = parts[index];
-    const p = slidePoint(part, distance - offset);
+    const p = sample(part, (t - offset) / (fractions[index] - offset));
     if (part.center) {
       // SlideDataBuilder orients curved arrows along the preceding chord.
-      const prev = bars.at(-1) ?? first;
       p.angle = Math.atan2(p.y - prev.y, p.x - prev.x) - Math.PI;
     }
-    bars.push({ ...p, distance: distance * 100 });
+    bars.push({ ...pixels(p), distance: distance * 100 });
+    prev = p;
   }
   // Only a non-final segment keeps the arrow within half a step of its end.
   if (!bars.length) throw Error('Slide path is too short ' + code);

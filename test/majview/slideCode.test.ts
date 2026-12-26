@@ -37,6 +37,41 @@ describe('Slide Code in the Game scene', () => {
     expect(backToRim.slideConst).toBeCloseTo(0.03993135, 7);
   });
 
+  // A transfer ending one rounding step either side of the join can leave a
+  // different spacing for every arrow that follows. Compare poses well past it.
+  it.each([
+    ['4P89K1', 74, 266.86571, -398.97707, -5.644568, 0.048798878],
+    ['4P891K5', 99, -190.26363, 329.59194, -1.628479, 0.029244138],
+    ['7P939K1', 75, 266.67371, -399.10541, -5.645049, 0.04822877],
+  ] as const)('keeps the guide aligned after the outer transfer in %s', (code, i, x, y, angle, slideConst) => {
+    const path = slide(code).slidePath;
+    const pose = path.stars[i];
+    expect(pose).toEqual(path.bars[i - 1]);
+    expect(pose.x).toBeCloseTo(x, 3);
+    expect(pose.y).toBeCloseTo(y, 3);
+    expect(pose.angle).toBeCloseTo(angle, 5);
+    expect(path.slideConst).toBeCloseTo(slideConst, 7);
+  });
+
+  it.each([
+    ['7Q9A1P9K7', 16, -5.76403934],
+    ['7Q9A8P9K7', 8, -Math.PI / 4],
+  ] as const)('uses the direction of the returning chord in %s', (code, i, angle) => {
+    const { stars } = slide(code).slidePath;
+    expect(stars[i].x).toBeCloseTo(stars[i - 1].x, 8);
+    expect(stars[i].y).toBeCloseTo(stars[i - 1].y, 8);
+    expect(stars[i].angle).toBeCloseTo(angle, 5);
+  });
+
+  it.each([
+    ['1Q9A7Q9K2', 71, 74], ['1Q69K4', 75, 77], ['2P59K3', 36, 39], ['6Q69K4', 78, 81],
+  ] as const)('preserves the raw terminal count without adding a visible endpoint in %s', (code, count, finish) => {
+    const path = slide(code).slidePath;
+    expect(path.bars).toHaveLength(count);
+    expect(path.queues[0].at(-1)).toMatchObject({ on: finish, finish, last: true });
+    expect(path.stars).toHaveLength(count + 2);
+  });
+
   it('uses the known table for equivalent shorthand, preserves repeated nodes and same-head slides', () => {
     expect(slide('1P33K4').slidePath).toEqual(slide('1pp4').slidePath);
     expect(slide('1A1A3K3').slidePath.bars).toEqual(slide('1-3').slidePath.bars);
