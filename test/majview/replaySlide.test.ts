@@ -74,7 +74,7 @@ describe('Game slide replay', () => {
     const note = slide('1-3');
     const finishAt = (time: number) => judgeSlide(note, indexReplay([down(9, 1), down(2, time)]));
     const target = 2.5 - 0.182;
-    for (const [delta, band] of [[14 / 60 + 0.182 / 4, 0], [21 / 60, 3], [25 / 60, 4], [29 / 60, 5], [0.5, 6]]) {
+    for (const [delta, band] of [[0.278, 0], [0.350, 3], [0.416, 4], [0.483, 5], [0.5, 6]]) {
       expect(finishAt(target - delta).grade).toBe(7 + band);
       expect(finishAt(target + delta).grade).toBe(7 - band);
     }
@@ -82,6 +82,17 @@ describe('Game slide replay', () => {
     // contact instead gets the short 50 ms tail.
     expect(finishAt(1.2).time).toBeCloseTo(1.35);
     expect(finishAt(3.1).time).toBeCloseTo(3.15);
+  });
+
+  it('compares exact 350 and 600 ms boundaries like SlideBase.Judge using Single precision', () => {
+    const loop = slide('2qq8');
+    const route = loop.slidePath.queues[0].slice(0, -1).flatMap((a, i) =>
+      press(a.sensors[0], 1 + i * 0.1, 1.05 + i * 0.1));
+    expect(judgeSlide(loop, indexReplay([...route, down(7, 2.692)])).grade).toBe(4);
+    expect(judgeSlide(loop, indexReplay([...route, down(7, 2.693)])).grade).toBe(3);
+    const finish = (time: number) => judgeSlide(slide('1-3'), indexReplay([down(9, 1), down(2, time)]));
+    expect(finish(2.918).time).toBeCloseTo(2.918 + 0.182);
+    expect(finish(2.919).time).toBeCloseTo(2.919 + 0.05);
   });
 
   it('checks the full connected path as one queue, clamping the final arrow count', () => {

@@ -66,13 +66,32 @@ const GOOD_WINDOW = 36 / 60;
 const EPS = 1e-9;
 const eventTime = (event: ReplayEvent) => event.time;
 
-// Default Modern timing. Game folds Perfect 2/3 into Perfect unless
-// SubdivideSlideJudgeGrade is enabled. The extra window depends on the path.
-function slideGrade(diff: number, wait: number) {
-  const error = Math.abs(diff) - EPS;
-  if (error <= 14 / 60 + Math.min(wait / 4, 22 / 60)) return 7;
-  const band = error <= 21 / 60 ? 3 : error <= 25 / 60 ? 4 : error <= 29 / 60 ? 5 : 6;
-  return diff < 0 ? 7 + band : 7 - band;
+// Keep Game's float comparisons on grade and tail boundaries. At exactly
+// 350 or 600 ms, rounding only the final difference can change the result.
+const f32 = Math.fround;
+const milliseconds = (seconds: number) => f32(f32(seconds) * 1000);
+const frameMs = milliseconds(1 / 60);
+const [perfect, maxExtra, great1, great2, great3, good] = [14, 22, 21, 25, 29, 36].map((n) => f32(n * frameMs));
+
+function finishSlide(note: SlideNote, time: number, wait: number) {
+  const length = f32(note.end - note.travel);
+  const ratio = f32(note.slidePath.slideConst);
+  const target = f32(f32(note.travel) + f32(length * f32(1 - ratio)));
+  const diff = milliseconds(f32(time) - target);
+  const error = Math.abs(diff);
+  const extra = Math.min(milliseconds(length * ratio) / 4, maxExtra);
+  // Game's default Modern judgement folds Perfect 2/3 into Perfect.
+  let grade = 7;
+  if (note.mine) grade = 14;
+  else if (error > f32(perfect + extra)) {
+    const band = error <= great1 ? 3 : error <= great2 ? 4 : error <= great3 ? 5 : 6;
+    grade += diff < 0 ? band : -band;
+  }
+  // The guide star stays until End() emits the score, break sound and SlideOK.
+  // WifiDrop leaves ConnectInfo.StartTiming at zero.
+  const start = note.slidePath.wifi ? 0 : note.travel;
+  const delay = time < start ? (start - time) / 2 : diff >= good ? 0.05 : wait;
+  return { time: time + delay, grade };
 }
 
 // SlideBase.MineCheck advances mines automatically up to their judge frame.
@@ -145,15 +164,7 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
       if (!note.mine) slideStart ??= time;
       if (queues.every((queue) => !remaining(queue))) {
         hide(time, bars.length);
-        const diff = time - target;
-        // Judge when the final area is reached, then keep the guide star until
-        // End() emits the score, the break sound and the SlideOK animation.
-        // WifiDrop leaves ConnectInfo.StartTiming at zero.
-        const start = wifi ? 0 : note.travel;
-        const delay = time < start ? (start - time) / 2 : diff >= GOOD_WINDOW - EPS ? 0.05 : wait;
-        return {
-          time: time + delay, grade: note.mine ? 14 : slideGrade(diff, wait), slideStart, slideProgress,
-        };
+        return { ...finishSlide(note, time, wait), slideStart, slideProgress };
       }
       hide(time, wifi ? wifiProgress(queues) : progress);
     }
