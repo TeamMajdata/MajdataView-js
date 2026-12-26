@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Regenerates src/core/generated/paths.json from the slide prefabs of MajdataPlay
-// (Assets/Prefabs/Game/Slides). Each prefab holds the arrows of one slide shape as child
-// transforms; the last child, a nested Just_* prefab, is the arrow drawn at the judgment line.
+// Regenerates the WiFi arrow transforms and the predefined judge queues of
+// MajdataPlay Game. Other Simai shapes use parametric curves at chart compile time.
 //
 //   node scripts/gen-majview-paths.mjs [prefab-dir]
 //
@@ -11,6 +10,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateSlideTables } from './gen-slide-tables.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const output = join(root, 'src/core/generated/paths.json');
@@ -26,11 +26,8 @@ if (!existsSync(prefabDir)) {
   process.exit(1);
 }
 
-// The order of the existing file is kept so that a regeneration only changes what the assets
-// changed. Extra names after the folder argument add prefabs that are not in the file yet
-// (a shape MajdataPlay grew after the last regeneration, e.g. Star_V_1).
-const existing = Object.keys(JSON.parse(readFileSync(output, 'utf8')));
-const families = [...existing, ...process.argv.slice(3).filter((name) => !existing.includes(name))];
+// Optional extra prefab names still allow comparison with legacy shapes.
+const families = new Set(['Slide_Wifi', ...process.argv.slice(3)]);
 
 const round = (value, digits) => Number(value.toFixed(digits));
 
@@ -168,5 +165,6 @@ for (const name of families) {
   paths[name] = { bars, just };
 }
 
-writeFileSync(output, JSON.stringify(paths, null, 0) + '\n');
-console.log(`wrote ${Object.keys(paths).length} slide shapes to ${output}`);
+generateSlideTables(resolve(prefabDir, '../../../Scripts/Scenes/Game/Utils/SlideTables.cs'));
+writeFileSync(output, JSON.stringify(paths) + '\n');
+console.log(`wrote ${families.size} slide prefab(s) and the judge tables to ${dirname(output)}`);

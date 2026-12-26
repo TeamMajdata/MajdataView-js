@@ -1,25 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import paths from '../../src/core/generated/paths.json';
-import { lanePoint, slideShape } from '../../src/core/geometry.js';
+import { lanePoint, sensorPoint, slideShape } from '../../src/core/geometry.js';
+import { slidePath } from '../../src/core/slidePath.js';
 
-// paths.json is generated from the MajdataPlay slide prefabs by scripts/gen-majview-paths.mjs,
-// so these tests guard the shape the renderer gets from it.
-
-type Bar = [number, number, number, number, number];
-
-describe('slide geometry (generated from the MajdataPlay prefabs)', () => {
-  it('has bars and a Just arrow for every shape', () => {
-    for (const [name, shape] of Object.entries(paths) as [string, { bars: Bar[]; just: number[] }][]) {
-      expect(shape.bars.length, name).toBeGreaterThan(0);
-      expect(shape.just, name).toHaveLength(3);
-      for (const bar of shape.bars) {
-        expect(bar, name).toHaveLength(5);
-        for (const value of bar) expect(Number.isFinite(value), `${name}: ${bar}`).toBe(true);
-      }
-      for (const value of shape.just) expect(Number.isFinite(value), name).toBe(true);
-    }
+describe('Game disc coordinates', () => {
+  it('places sensor hits at the NoteHelper radius, offset by half a key for D/E', () => {
+    expect(sensorPoint('A', 2)).toEqual(lanePoint(2, 400));
+    expect(sensorPoint('B', 2)).toEqual(lanePoint(2, 220));
+    expect(sensorPoint('D', 2)).toEqual(lanePoint(1.5, 410));
+    expect(sensorPoint('E', 2)).toEqual(lanePoint(1.5, 310));
+    expect(sensorPoint('C', 8).x).toBeCloseTo(0);
   });
+});
 
+describe('Game slide geometry', () => {
   it('resolves every slide mark the parser can produce', () => {
     const slides: [number, string, number, number | undefined][] = [
       [1, '-', 3, undefined],
@@ -52,13 +46,12 @@ describe('slide geometry (generated from the MajdataPlay prefabs)', () => {
     }
   });
 
-  // 1v1 是「从这一条线出去、再回到同一条线」的 V，MajdataPlay 用专门的 Star_V_1 prefab
-  // （21 个子节点 = 20 根滑条 + 终点箭头）。少生成这一个形状时解析会直接丢掉整个滑条。
+  // Game's ExtendSlideDrop hides the 20th arrow for a standalone 1v1 (17.52px
+  // before the end). The old prefab in the slide test scene keeps that arrow.
   it('supports the same-lane V (1v1) on every lane', () => {
-    expect(paths).toHaveProperty('Star_V_1');
     for (let lane = 1; lane <= 8; lane += 1) {
       const shape = slideShape(lane, 'v', lane);
-      expect(shape.bars, `${lane}v${lane}`).toHaveLength(20);
+      expect(shape.bars, `${lane}v${lane}`).toHaveLength(19);
       const start = lanePoint(lane);
       const first = shape.bars[0];
       const last = shape.bars[shape.bars.length - 1];
@@ -73,6 +66,10 @@ describe('slide geometry (generated from the MajdataPlay prefabs)', () => {
   it('keeps the wifi shape special', () => {
     const shape = slideShape(1, 'w', 5);
     expect(shape.wifi).toBe(true);
+    expect(paths.Slide_Wifi.bars).toHaveLength(11);
+    expect(shape.bars[0]).toMatchObject({ x: 157.8, y: -389.4, sx: -1, sy: 1 });
+    expect(shape.just).toMatchObject({ x: -161, y: 387 });
+    expect(shape.just.angle).toBeCloseTo(-2.747664 + Math.PI);
     expect(shape.ends).toHaveLength(3);
     for (const point of shape.ends) expect(Number.isFinite(point.x) && Number.isFinite(point.y)).toBe(true);
   });
@@ -80,5 +77,70 @@ describe('slide geometry (generated from the MajdataPlay prefabs)', () => {
   it('caches a shape by start, mark, end and via', () => {
     expect(slideShape(1, '-', 3)).toBe(slideShape(1, '-', 3));
     expect(slideShape(1, '-', 3)).not.toBe(slideShape(1, '-', 5));
+  });
+
+  // Middle visible arrow and SlideOK from ExtendSlideHelper (72f365c26),
+  // converted from Unity units/degrees to pixels/radians with y down.
+  it.each([
+    ['1-3', 13, 309.922767, -138.704598, -1.963495, 365.012074, -5.707256, 1.178097, 'str_r'],
+    ['1p6', 42, 140.816367, 117.949355, -3.88686, -298.505282, 38.731158, -0.785398, 'str_l'],
+    ['1q8', 30, -21.93111, 182.374132, -0.008593, -183.688045, -238.462186, -4.712389, 'str_l'],
+    ['1pp4', 49, 443.459558, 1.075519, -4.601275, 97.129709, 257.632542, 1.134886, 'str_r'],
+    ['1qq6', 49, -314.333773, -312.812757, -4.038105, -250.854802, 113.492644, -0.349488, 'str_l'],
+    ['1V74', 32, -356.994605, -97.220474, -2.356194, 38.731158, 298.505282, 0.785398, 'str_r'],
+    ['1s5', 29, -10.636088, -4.405612, -2.748894, -38.731158, 298.505282, -0.785398, 'str_l'],
+    ['4z8', 29, -10.636088, 4.405612, -3.534292, -38.731158, -298.505282, -5.497787, 'str_l'],
+    ['1>2', 7, 339.411259, -339.411259, -2.405282, 326.683331, -326.683331, -5.497787, 'curv_r'],
+    ['2<1', 7, 339.411259, -339.411259, -5.4487, 326.683331, -326.683331, -5.497787, 'curv_l'],
+  ] as const)('places the arrows and result of %s', (id, count, x, y, angle, jx, jy, ja, style) => {
+    const turn = id[1] === 'V';
+    const shape = slideShape(Number(id[0]), turn ? 'V' : id.slice(1, -1), Number(id.at(-1)), turn ? Number(id[2]) : undefined);
+    expect(shape.bars).toHaveLength(count);
+    expect(shape.stars).toHaveLength(count + 2);
+    const bar = shape.bars[Math.floor(count / 2)];
+    expect(bar.x).toBeCloseTo(x, 3);
+    expect(bar.y).toBeCloseTo(y, 3);
+    expect(bar.angle).toBeCloseTo(angle, 5);
+    expect(shape.just.x).toBeCloseTo(jx, 3);
+    expect(shape.just.y).toBeCloseTo(jy, 3);
+    expect(shape.just.angle).toBeCloseTo(ja, 5);
+    expect(shape.justStyle).toBe(style);
+  });
+
+  it('leaves a gap at each arc joint while the star still visits the joint', () => {
+    for (let i = 1; i <= 8; i++) {
+      const j = i % 8 + 1, k = j % 8 + 1;
+      const path = slidePath(i, [{ shape: slideShape(i, '^', j) }, { shape: slideShape(j, '^', k) }]);
+      expect(path.bars).toHaveLength(14);
+      expect(path.stars).toHaveLength(17);
+      expect(path.stars[8].x).toBeCloseTo(lanePoint(j).x);
+      expect(path.stars[8].y).toBeCloseTo(lanePoint(j).y);
+      expect(path.bars[7].distance - path.bars[6].distance).toBeCloseTo(Math.PI * 30);
+      expect(path.slideConst).toBeCloseTo(0.23210096);
+      expect(path.queues[0].map((a) => [a.sensors, a.on, a.finish, a.skippable])).toEqual([
+        [[i - 1], 2, 3, true], [[j - 1], 7, 10, false], [[k - 1], 16, 16, true],
+      ]);
+    }
+  });
+
+  it('retains a conditional arrow before a joint but never at the end of a slide', () => {
+    const first = slideShape(1, 'q', 8);
+    const last = slideShape(8, '-', 4);
+    const path = slidePath(1, [{ shape: first }, { shape: last }]);
+    expect(path.bars).toHaveLength(50);
+    expect(path.bars[30]).toEqual(first.conditional);
+    expect(path.stars).toHaveLength(53);
+    expect(path.slideConst).toBeCloseTo(0.05773562, 7);
+    expect(path.queues[0].map((a) => a.finish)).toEqual([4, 9, 12, 15, 18, 21, 26, 34, 38, 43, 46, 53]);
+    expect(first.bars).toHaveLength(30);
+    expect(last.bars).toHaveLength(19);
+  });
+
+  it('rejects impossible turns, ambiguous short arcs, opposite small v and connected WiFi', () => {
+    expect(() => slideShape(1, 'V', 4, 3)).toThrow();
+    expect(() => slideShape(1, '^', 1)).toThrow();
+    expect(() => slideShape(1, '^', 5)).toThrow();
+    expect(() => slideShape(1, 'v', 5)).toThrow();
+    expect(() => slidePath(1, [{ shape: slideShape(1, 'w', 5) }, { shape: slideShape(5, '-', 1) }])).toThrow('WiFi');
   });
 });

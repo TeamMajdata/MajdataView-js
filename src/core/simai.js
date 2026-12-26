@@ -1,4 +1,5 @@
 import { slideShape } from './geometry.js';
+import { slidePath } from './slidePath.js';
 
 // A JavaScript port of MajSimai 3.0.1 (https://github.com/TeamMajdata/MajSimai), the Simai
 // interpreter MajdataPlay uses. The chart model, the flags and the timings follow that
@@ -866,7 +867,8 @@ export function parseChart(text) {
 
 const slideMarkPattern = /(pp|qq|V|[-^<>vpqszw])([1-8])([1-8])?(?:\[([^\]]+)\])?/y;
 
-// Reads the path of a slide into its segments, with the shape and the times the renderer draws.
+// Keep the written segment times for chart consumers. In Game the guide star
+// travels the whole connected path on one clock, even with separate brackets.
 // `startTime` is when the slide starts moving (the star head waits before that).
 function slideSegments(slide, bpm, totalTime, startTime) {
   const raw = slide.raw;
@@ -976,6 +978,7 @@ export function compileChart(fields, difficulty) {
       n.end = n.travel + note.slideTime;
       try {
         n.segments = slideSegments(note, timingPoint.bpm, note.slideTime, n.travel);
+        n.slidePath = slidePath(note.start, n.segments);
       } catch (error) {
         // MajSimai reads the path without checking the shape; the renderer cannot draw an
         // invalid one, so it is skipped the way the previous parser skipped it.
@@ -1000,7 +1003,12 @@ export function compileChart(fields, difficulty) {
         // A tap forced to the star skin ($) is drawn as a star but does not spin.
         n.kind = note.isStar && related.length > 0 ? 'star' : 'tap';
         n.double = note.isStarDouble;
-        if (n.kind === 'star') n.spinPeriod = related[0].end - related[0].travel;
+        if (n.kind === 'star') {
+          const slide = related[0];
+          n.spinPeriod = slide.end - slide.travel;
+          // NoteLoader.UpdateStarRotateSpeed uses a fixed length for WiFi.
+          n.spinLength = slide.slidePath.wifi ? 20 : slide.slidePath.bars.length + 1;
+        }
         group.push(n);
       } else if (note.type === NoteType.Hold) {
         const n = noteSpeedFields(note, time, speed, eachOf(note));
