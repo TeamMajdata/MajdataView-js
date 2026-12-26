@@ -1,4 +1,7 @@
-import { frameWindow, gameMilliseconds, type ReplayEvent, type ReplayInputs, type ReplayJudgement } from './replay';
+import {
+  firstSample, frameAtOrAfter, frameWindow, gameMilliseconds,
+  type ReplayEvent, type ReplayInputs, type ReplayJudgement,
+} from './replay';
 import { autoHiddenArrows } from './slideMotion.js';
 import { lowerBound } from './timeline.js';
 
@@ -30,7 +33,7 @@ type Queue = { areas: readonly SlideArea[]; index: number; seen: Set<number> };
 // SlideBase.SensorCheck: an intermediate area finishes when any of its
 // previously pressed sensors is released. The last one only needs a press.
 // Overlapping presses can advance through several adjacent areas at once.
-function advance(queue: Queue, held: Uint8Array): number | undefined {
+function advance(queue: Queue, held: Uint8Array, framed: boolean): number | undefined {
   const { areas, seen } = queue;
   let hidden: number | undefined;
   while (queue.index < areas.length) {
@@ -41,13 +44,14 @@ function advance(queue: Queue, held: Uint8Array): number | undefined {
       else if (seen.has(sensor)) finished = true;
     }
     const next = areas[queue.index + 1];
-    const canSkip = area.skippable || seen.size > 0;
+    const entering = (area.skippable || seen.size > 0) && next?.sensors.some((sensor) => held[sensor]);
     if (finished || (area.last && seen.size)) hidden = area.finish;
-    else if (!canSkip || !next?.sensors.some((sensor) => held[sensor])) {
-      return seen.size ? area.on : hidden;
-    }
+    else if (!entering) return seen.size ? area.on : hidden;
     queue.index++;
     seen.clear();
+    // After a release with no touch in the next area, Game breaks out of
+    // SensorCheck. A held sensor two areas ahead is checked on the next frame.
+    if (framed && !entering) break;
   }
   return hidden;
 }
@@ -71,62 +75,137 @@ const eventTime = (event: ReplayEvent) => event.time;
 const f32 = Math.fround;
 const [perfect, maxExtra, great1, great2, great3, good] = [14, 22, 21, 25, 29, 36].map(frameWindow);
 
-function finishSlide(note: SlideNote, time: number, wait: number) {
+function gameTiming(note: SlideNote) {
+  const start = f32(note.travel);
   const length = f32(note.end - note.travel);
   const ratio = f32(note.slidePath.slideConst);
-  const target = f32(f32(note.travel) + f32(length * f32(1 - ratio)));
-  const diff = gameMilliseconds(f32(time) - target);
+  return {
+    length,
+    arrival: f32(start + length),
+    target: f32(start + f32(length * f32(1 - ratio))),
+    wait: f32(length * ratio),
+  };
+}
+
+type GameTiming = ReturnType<typeof gameTiming>;
+
+// SlideCheck tests the timer before subtracting DeltaTime, so End runs one
+// frame after it reaches zero. A plain ceil(wait * fps) misses cases where
+// repeated Single subtractions leave a small positive remainder. Inside each
+// power-of-two interval the rounded decrement is constant after the first
+// step (including ties to even), so skip directly to the interval boundary.
+function resultTime(time: number, wait: number, fps?: number) {
+  if (!fps) return time + wait;
+  const dt = f32(1 / fps);
+  let remaining = f32(wait), frames = 1;
+  while (remaining > 0) {
+    const next = f32(remaining - dt);
+    // An implausibly long note may exceed Single's timer resolution. Use
+    // its nominal duration instead of stalling when subtracting a frame.
+    if (next === remaining) return frameAtOrAfter(time + wait, fps) / fps;
+    frames++;
+    remaining = next;
+    if (next <= dt) continue;
+    const decrement = next - f32(next - dt);
+    if (!decrement) continue;
+    const lower = 2 ** Math.floor(Math.log2(next));
+    const skip = Math.max(0, Math.ceil((next - lower) / decrement) - 1);
+    frames += skip;
+    remaining -= skip * decrement;
+  }
+  return (Math.round(time * fps) + frames) / fps;
+}
+
+function finishSlide(note: SlideNote, time: number, timing: GameTiming, fps?: number) {
+  const diff = gameMilliseconds(f32(time) - timing.target);
   const error = Math.abs(diff);
-  const extra = Math.min(gameMilliseconds(length * ratio) / 4, maxExtra);
+  const extra = Math.min(gameMilliseconds(timing.wait) / 4, maxExtra);
   // Game's default Modern judgement folds Perfect 2/3 into Perfect.
+  const perfectWindow = f32(perfect + extra);
   let grade = 7;
-  if (note.mine) grade = 14;
-  else if (error > f32(perfect + extra)) {
+  // Mine conversion happens before folding. A low update rate can turn an
+  // early trigger into a late grade on the following frame.
+  if (note.mine) grade = fps && diff > f32(perfectWindow * f32(0.333333)) ? 0 : 14;
+  else if (error > perfectWindow) {
     const band = error <= great1 ? 3 : error <= great2 ? 4 : error <= great3 ? 5 : 6;
     grade += diff < 0 ? band : -band;
   }
   // The guide star stays until End() emits the score, break sound and SlideOK.
   // WifiDrop leaves ConnectInfo.StartTiming at zero.
   const start = note.slidePath.wifi ? 0 : note.travel;
-  const delay = time < start ? (start - time) / 2 : diff >= good ? 0.05 : wait;
-  return { time: time + delay, grade };
+  const early = fps ? f32(f32(start) - f32(time)) : start - time;
+  const wait = fps ? timing.wait : (note.end - note.travel) * note.slidePath.slideConst;
+  const delay = early > 0 ? early / 2 : diff >= good ? 0.05 : wait;
+  return { time: resultTime(time, delay, fps), grade };
 }
 
 // SlideBase.MineCheck advances mines automatically up to their judge frame.
 // Queue advances and arrow changes have separate thresholds on a WiFi.
-function mineSteps(note: SlideNote) {
-  if (!note.mine) return [];
+function mineSteps(note: SlideNote, timing: GameTiming, fps?: number) {
+  if (!note.mine || !(timing.length > 0)) return [];
   const { wifi, queues } = note.slidePath;
   const count = queues[0].length;
+  const { length, arrival } = timing;
   const steps = wifi
     ? [0.25, 0.4, 0.5, 0.7, 0.75]
     : Array.from({ length: count - 1 }, (_, i) => (i + 1) / count);
-  return steps.map((progress) => ({
-    time: note.travel + (note.end - note.travel) * progress,
-    index: Math.floor(count * progress + EPS) - Number(wifi),
-    hidden: autoHiddenArrows(note.slidePath, progress + EPS),
-  }));
+  return steps.map((progress) => {
+    const threshold = note.travel + (note.end - note.travel) * progress;
+    const area = Math.floor(count * progress + EPS);
+    const time = fps ? firstSample(threshold, fps, (at) => {
+      const left = Math.max(0, f32(arrival - at));
+      const p = f32(f32(length - left) / length);
+      return wifi && (progress === 0.4 || progress === 0.7) ? p > progress : f32(p * count) >= area;
+    }) : threshold;
+    return { time, index: area - Number(wifi), hidden: autoHiddenArrows(note.slidePath, progress + EPS) };
+  });
+}
+
+// Seek once per sensor in the path. No work is needed for unrelated notes
+// or button clicks, even if this slide spans most of the recording.
+function slideSensors(queues: Queue[], inputs: ReplayInputs, open: number) {
+  const ids = new Set<number>();
+  for (const queue of queues) {
+    for (const area of queue.areas) for (const id of area.sensors) ids.add(id);
+  }
+  const held = new Uint8Array(33);
+  const cursors = Array.from(ids, (id) => {
+    const events = inputs.byInput[id];
+    const index = lowerBound(events, open, eventTime);
+    if (index) held[id] = events[index - 1].state;
+    return { id, events, index };
+  });
+  function sample(time: number) {
+    let next = Infinity;
+    for (const cursor of cursors) {
+      // SlideBase reads the final held state once per frame, even when a
+      // release/re-press within that frame supplied another tap click.
+      const { id, events } = cursor;
+      while (events[cursor.index]?.time <= time) held[id] = events[cursor.index++].state;
+      next = Math.min(next, events[cursor.index]?.time ?? Infinity);
+    }
+    return next;
+  }
+  return { held, sample };
 }
 
 /** Replay a slide once on the media clock. A slide observes held sensors,
  * including touches that hit other notes, without consuming their press edges. */
 export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgement {
+  const fps = inputs.frameRate;
   const { bars, queues: table, slideConst, wifi } = note.slidePath;
   const queues = table.map((areas) => ({ areas, index: 0, seen: new Set<number>() }));
-  const open = note.time - 0.05;
-  const length = note.end - note.travel;
-  const wait = length * slideConst;
-  const target = note.end - wait;
+  const open = fps
+    ? firstSample(note.time - 0.05, fps, (at) => f32(at - f32(note.time)) >= f32(-0.05))
+    : note.time - 0.05;
+  const timing = gameTiming(note);
+  const target = note.end - (note.end - note.travel) * slideConst;
+  const mineEnd = fps && note.mine ? firstSample(timing.target, fps, (at) => at >= timing.target) : Infinity;
   // SlideCheck rounds the start and length separately before testing timeout.
   // Keep this comparison distinct from the exact media time used for seeking.
-  const arrival = f32(f32(note.travel) + f32(length));
-  const cutoff = f32(arrival + f32(good / 1000));
-  const held = new Uint8Array(33);
-  for (let id = 0; id < held.length; id++) {
-    const changes = inputs.byInput[id];
-    const i = lowerBound(changes, open, eventTime);
-    if (i) held[id] = changes[i - 1].state;
-  }
+  const cutoff = f32(timing.arrival + f32(good / 1000));
+  const timeout = fps ? firstSample(cutoff, fps, (at) => at > cutoff) : note.end + GOOD_WINDOW;
+  const { held, sample } = slideSensors(queues, inputs, open);
 
   let slideStart: number | undefined;
   const slideProgress: { time: number; hidden: number }[] = [];
@@ -138,46 +217,67 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
     else slideProgress.push({ time, hidden });
   }
 
-  const steps = mineSteps(note);
+  const steps = mineSteps(note, timing, fps);
   let stepIndex = 0;
-  let eventIndex = lowerBound(inputs.events, open, eventTime);
+  function autoplay(time: number) {
+    let step = steps[stepIndex];
+    if (!step || step.time > time) return false;
+    stepIndex++;
+    while (steps[stepIndex]?.time <= time) step = steps[stepIndex++];
+    if (wifi || !fps) hide(time, step.hidden);
+    let changed = false;
+    for (const queue of queues) {
+      if (queue.index >= step.index) continue;
+      if (!wifi && fps) hide(time, queue.areas[queue.index].finish);
+      queue.index = step.index;
+      queue.seen.clear();
+      changed = true;
+    }
+    return changed;
+  }
+
   let time = open;
-  while (Number.isFinite(time) && (note.mine ? time < target : f32(time) <= cutoff)) {
-    const step = steps[stepIndex];
-    if (step && step.time <= time) {
-      for (const queue of queues) {
-        if (queue.index < step.index) {
-          queue.index = step.index;
-          queue.seen.clear();
-        }
-      }
-      hide(time, step.hidden);
-      stepIndex++;
+  const limit = fps ? timeout : note.mine ? target : Infinity;
+  while (time < limit && f32(time) <= cutoff) {
+    if (!fps) autoplay(time);
+    const nextEvent = sample(time);
+    let progress: number | undefined, changed = false;
+    for (const queue of queues) {
+      const before = queue.index;
+      progress = advance(queue, held, !!fps) ?? progress;
+      changed ||= queue.index !== before;
     }
-    // SlideBase reads held sensors once per frame. A release/re-press pair
-    // at one timestamp supplies another click to TapDrop, but the sensor
-    // stayed down as far as the slide is concerned.
-    while (inputs.events[eventIndex]?.time === time) {
-      const event = inputs.events[eventIndex++];
-      if (event.inputId < held.length) held[event.inputId] = event.state;
+    const nextFrame = fps ? (Math.round(time * fps) + 1) / fps : time;
+    if (time >= mineEnd) {
+      // MineCheck runs after SensorCheck and awards an avoided mine on the
+      // target frame, even if the last area was pressed on this very frame.
+      hide(time, bars.length);
+      return { time: resultTime(time, timing.wait, fps), grade: 7, slideProgress };
     }
-    let progress: number | undefined;
-    for (const queue of queues) progress = advance(queue, held) ?? progress;
     if (progress !== undefined) {
       if (!note.mine) slideStart ??= time;
       if (queues.every((queue) => !remaining(queue))) {
-        hide(time, bars.length);
-        return { ...finishSlide(note, time, wait), slideStart, slideProgress };
+        // OnPreUpdate sees completion before it tests timeout, but only on
+        // the frame following the last OnUpdate sensor check.
+        hide(time, wifi ? bars.length : progress);
+        hide(nextFrame, bars.length);
+        return { ...finishSlide(note, nextFrame, timing, fps), slideStart, slideProgress };
       }
       hide(time, wifi ? wifiProgress(queues) : progress);
     }
-    time = Math.min(inputs.events[eventIndex]?.time ?? Infinity, steps[stepIndex]?.time ?? Infinity);
+    // Skip all intervening frames. A queue change can expose an already
+    // held sensor on the next frame without another input event.
+    if (fps && autoplay(time)) changed = true;
+    const nextInput = fps && Number.isFinite(nextEvent) ? frameAtOrAfter(nextEvent, fps) / fps : nextEvent;
+    const next = Math.min(nextInput, steps[stepIndex]?.time ?? Infinity, mineEnd, fps && changed ? nextFrame : Infinity);
+    if (!(next > time)) break;
+    time = next;
   }
-  if (note.mine) {
+  if (note.mine && !fps) {
     hide(target, bars.length);
     return { time: note.end, grade: 7, slideProgress };
   }
   // TooLateJudge grants LateGood if only the final area is missing.
   const grade = queues.some((queue) => remaining(queue) > 1) ? 0 : 1;
-  return { time: note.end + GOOD_WINDOW, grade, slideStart, slideProgress };
+  return { time: timeout, grade, slideStart, slideProgress };
 }

@@ -152,6 +152,10 @@ describe('Game slide replay', () => {
       { time: 1.1, hidden: 2 }, { time: 1.7, hidden: 4 }, { time: 2.1, hidden: 7 },
       { time: 2.2, hidden: 9 }, { time: 2.33713, hidden: 11 },
     ]);
+    const framed = judgeSlide(note, indexReplay([...route, down(21, 2.33713)], 120));
+    expect(framed).toMatchObject({ grade: 7, time: 303 / 120 });
+    expect(framed.slideProgress?.at(-1)).toEqual({ time: 281 / 120, hidden: 11 });
+    expect(judgeSlide(note, indexReplay(route, 120))).toMatchObject({ grade: 1, time: 373 / 120 });
   });
 
   it('advances mines automatically until the judge frame, penalizing early completion', () => {
@@ -167,5 +171,90 @@ describe('Game slide replay', () => {
     const wifi = judgeSlide(slide('1w5m'), indexReplay([]));
     expect(wifi.grade).toBe(7);
     expect(wifi.slideProgress?.map((e) => e.hidden)).toEqual([2, 5, 9, 11]);
+  });
+});
+
+// Frame numbers from SingleSlideBase/WifiDrop with SlideCheck in OnPreUpdate
+// and SensorCheck + MineCheck in OnUpdate, at zero phase.
+describe('fixed-rate slide replay', () => {
+  const line = slide('1-3');
+  const finish = (at: number, fps?: number) =>
+    judgeSlide(line, indexReplay([...press(9, 1.8, 2), down(2, at)], fps));
+
+  it.each([
+    [60, 140, 153],
+    [120, 279, 303],
+    [240, 557, 603],
+    [59.94, 139, 152],
+  ])('hides the final arrow before the guide star disappears at %s Hz', (fps, hide, end) => {
+    const result = finish(2.318, fps);
+    expect(result).toMatchObject({ grade: 7, time: end / fps });
+    expect(result.slideProgress?.at(-1)).toEqual({ time: hide / fps, hidden: 13 });
+  });
+
+  it('judges on the update after the last contact and checks completion before timeout', () => {
+    expect(finish(2.595).grade).toBe(7);
+    expect(finish(2.595, 120)).toMatchObject({ grade: 4, time: 336 / 120 });
+    // A press on the last eligible frame still counts. The 50 ms tail
+    // needs seven Single subtractions, then one more update to emit End.
+    const last = finish(3.1, 120);
+    expect(last.time).toBe(381 / 120);
+    expect(last.slideProgress?.at(-1)).toEqual({ time: 372 / 120, hidden: 13 });
+    const missed = finish(3.1001, 120);
+    expect(missed).toMatchObject({ grade: 1, time: 373 / 120 });
+    expect(missed.slideProgress?.at(-1)?.hidden).toBe(9);
+  });
+
+  it('uses the held snapshot, including pre-held sensors but excluding sub-frame pulses', () => {
+    const pulse = indexReplay([...press(9, 1.801, 1.803), down(2, 2.31)], 120);
+    expect(judgeSlide(line, pulse)).toMatchObject({ grade: 0, slideProgress: [] });
+    expect(pulse.presses[9]).toEqual([{ start: 1.801, end: 1.803 }]);
+    // The Single delta at exactly 0.95 s is just below -0.05f.
+    const held = indexReplay([...press(9, 0.8, 1.2), down(2, 1.23)], 120);
+    expect(judgeSlide(line, held)).toMatchObject({ grade: 13, slideStart: 115 / 120, time: 166 / 120 });
+    const early = { ...line, time: -0.5, travel: 0, end: 1 };
+    const negative = indexReplay([...press(9, -0.6, -0.38), down(2, 0.216)], 120);
+    expect(judgeSlide(early, negative)).toMatchObject({ slideStart: -65 / 120, time: 50 / 120 });
+  });
+
+  it('rechecks a held area one frame after releasing the area two steps behind', () => {
+    const route = indexReplay([...press(0, 1.5, 1.763), ...press(16, 1.7, 2.12), down(4, 2.348)], 120);
+    expect(judgeSlide(slide('1-5'), route).slideProgress).toEqual([
+      { time: 212 / 120, hidden: 4 }, { time: 213 / 120, hidden: 10 },
+      { time: 255 / 120, hidden: 12 }, { time: 282 / 120, hidden: 19 },
+    ]);
+  });
+
+  it('advances mine queues between inputs at the actual rounded progress thresholds', () => {
+    const empty = indexReplay([], 120);
+    const mine = slide('1-5m');
+    expect(judgeSlide(mine, empty)).toMatchObject({
+      grade: 7, time: 302 / 120,
+      slideProgress: [
+        { time: 204 / 120, hidden: 4 }, { time: 229 / 120, hidden: 7 },
+        { time: 253 / 120, hidden: 12 }, { time: 277 / 120, hidden: 16 },
+        { time: 282 / 120, hidden: 19 },
+      ],
+    });
+    expect(judgeSlide(mine, indexReplay([down(4, 2.23)], 120))).toMatchObject({ grade: 14, time: 289 / 120 });
+    expect(judgeSlide(slide('1w5m'), empty).slideProgress).toEqual([
+      { time: 210 / 120, hidden: 2 }, { time: 229 / 120, hidden: 5 },
+      { time: 264 / 120, hidden: 9 }, { time: 281 / 120, hidden: 11 },
+    ]);
+  });
+
+  it('does not iterate through an empty chart span or stall on a timer below Single resolution', () => {
+    const inputs = indexReplay([down(9, 1.8), down(2, 2.1)], 120);
+    // The 9.1 s countdown accumulates enough rounding error to require one
+    // additional subtraction on the 120 Hz clock.
+    expect(judgeSlide({ ...line, end: 51.5 }, inputs).time).toBe(1347 / 120);
+    const long = { ...line, end: 1e11 };
+    const silent = judgeSlide(long, indexReplay([], 1000));
+    expect(silent.grade).toBe(0);
+    expect(silent.time).toBeGreaterThan(1e10);
+    const hit = judgeSlide(long, indexReplay([down(9, 1.8), down(2, 2)], 1000));
+    expect(hit.time).toBeGreaterThan(1e10);
+    expect(hit.time).toBeLessThan(long.end);
+    expect(() => judgeSlide({ ...line, end: Number.MAX_VALUE }, indexReplay([], 120))).toThrow();
   });
 });
