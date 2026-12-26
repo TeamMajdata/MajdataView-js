@@ -104,6 +104,9 @@ export default function Demo() {
           {showReplay ? '跳到第 3 个判定' : '跳到第 3 连击'}
         </button>
       </div>
+      <a className="mt-4 inline-block text-sm text-sky-200 hover:underline" href="?frames=1">
+        逐帧检查音符动画
+      </a>
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer text-sky-200">载入在线回放</summary>
         <form className="mt-3 flex flex-wrap items-center gap-2" onSubmit={openPlay}>

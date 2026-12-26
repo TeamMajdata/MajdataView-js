@@ -16,6 +16,8 @@ pnpm preview
 
 `pnpm dev` 启动示例。示例使用本地短音效和 12 个音符。切换到「输入回放」可查看早按、漏按、长条、烟花、直线和 WiFi。展开「载入在线回放」可按单次游玩 ID 加载自己的回放。`pnpm build` 检查类型并在 `example/dist` 构建示例。组件本身按源码导出，无需先构建示例。
 
+点击「逐帧检查音符动画」或打开 `/?frames=1`，可以在 60 到 240 Hz 下前后单步查看同区 Touch、TouchHold 松开和回按、SlideCode 外环换轨与多段折返、短连接、WiFi 和外键同押。帧号以音乐起点为零。TouchHold 使用合成输入，其他谱例使用自动预览。
+
 ## 作为 Git 子模块使用
 
 在宿主的空目录位置执行 `git submodule add <仓库地址> packages/majview`。把 `packages/majview` 加入宿主的 `pnpm-workspace.yaml` 的 `packages` 列表，在宿主的 dependencies 中声明 `"@majdata/majview": "workspace:*"`，再运行 `pnpm install`。提交子模块指针和根锁文件。其他开发者及 CI 应先执行 `git submodule update --init --recursive` 再安装依赖。
