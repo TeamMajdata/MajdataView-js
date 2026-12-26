@@ -576,6 +576,10 @@ function createHead(parsed) {
   };
 }
 
+function hasDoubleSlide(notes, start) {
+  return notes.filter((n) => n.type === NoteType.Slide && !n.isMine && n.start === start).length > 1;
+}
+
 function applyGroupFlags(notes) {
   let slideCount = 0;
   for (const note of notes) if (note.type === NoteType.Slide) slideCount++;
@@ -589,10 +593,7 @@ function applyGroupFlags(notes) {
     if (note.type !== NoteType.Tap) continue;
     const hasSlides = note.related.length !== 0;
     note.isStar = note.isForceStar || (hasSlides && !note.isTapHeadSlide);
-    note.isStarDouble =
-      note.isStar &&
-      hasSlides &&
-      notes.filter((n) => n.type === NoteType.Slide && !n.isMine && n.start === note.start).length > 1;
+    note.isStarDouble = note.isStar && hasSlides && hasDoubleSlide(notes, note.start);
   }
 }
 
@@ -1005,13 +1006,12 @@ export function compileChart(fields, difficulty) {
         // A head whose only slides are undrawable would be a star that never moves.
         if (note.related.length > 0 && related.length === 0) continue;
         const n = noteSpeedFields(note, time, speed, eachOf(note));
-        // A tap-shaped @ head is still built by its slide in Game's NoteFolding.
-        if (related.length > 0) n.slideHead = true;
-        // Only a slide head is a "star" for the renderer: it spins while its slide travels.
-        // A tap forced to the star skin ($) is drawn as a star but does not spin.
-        n.kind = note.isStar && related.length > 0 ? 'star' : 'tap';
-        n.double = note.isStarDouble;
+        // MajSimai preserves @ as a tap head, but Game's CreateStar always
+        // instantiates a rotating star. Standalone $ taps keep their own flags.
+        n.kind = related.length ? 'star' : 'tap';
+        n.double = related.length > 0 && hasDoubleSlide(playable, note.start);
         if (n.kind === 'star') {
+          n.slideHead = true;
           const slide = related[0];
           n.spinPeriod = slide.end - slide.travel;
           // NoteLoader.UpdateStarRotateSpeed uses a fixed length for WiFi.

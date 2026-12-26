@@ -57,9 +57,10 @@ describe('compileChart (MajSimai model to the renderer model)', () => {
   it('gives a star head its slide as the spin period', () => {
     const [star] = at(compile('(120){4}1-3[8:1],').notes, 'star');
     expect(star.spinPeriod).toBe(0.25);
-    const [tapHead] = at(compile('(120){4}1@-3[8:1],').notes, 'tap');
-    expect(tapHead.kind).toBe('tap');
-    expect(tapHead.spinPeriod).toBeUndefined();
+    const [tapHead] = at(compile('(120){4}1@-3[8:1],').notes, 'star');
+    expect(tapHead).toMatchObject({ slideHead: true, spinPeriod: 0.25, double: false });
+    const [double] = at(compile('(120){4}1@-3[8:1]*-5[8:1],').notes, 'star');
+    expect(double).toMatchObject({ spinPeriod: 0.25, double: true });
   });
 
   it('draws a forced star tap as a star without spinning it', () => {
