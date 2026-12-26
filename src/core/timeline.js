@@ -204,7 +204,7 @@ export function holdSpan(time, note, speed,
 
 // Overlapping long notes survive a seek. The prefix maximum allows skipping
 // completed intervals even when their end times differ from their start order.
-export function displayIndex(notes, settings, fps) {
+export function displayIndex(notes, settings, fps, autoplay = false) {
   const scroll = noteSpeed(settings.NoteSpeed / 10);
   const entries = notes.map((n, index) => {
     const speed = f32(scroll * f32(n.speed));
@@ -239,18 +239,30 @@ export function displayIndex(notes, settings, fps) {
       ? n.kind + n.area + (n.area === 'C' ? '' : n.lane)
       : n.lane;
     const pool = updateOrder[n.kind], order = n.judgement?.order ?? entry.index;
-    if (n.kind === 'hold' && !n.mine && hit(n.judgement?.headGrade)) {
-      resets.push({ time: n.judgement?.headTime ?? n.time, slot, pool, order });
+    if (n.kind === 'hold') {
+      // HeadCheck and MineHeadCheck reset the previous burst immediately.
+      // Autoplay follows BodyCheck, which sees the new head one update later.
+      const head = n.judgement?.headTime ?? n.time + (n.mine ? 3 / 60 : 0);
+      const time = autoplay && fps && !n.mine ? (Math.round(head * fps) + 1) / fps : head;
+      if (time <= judgementTime(n))
+        resets.push({ time, slot, pool, order, until: n.mine ? time : judgementTime(n) });
     }
     resets.push({ time: judgementTime(n), slot, pool, order, entry });
   }
-  const effects = new Map(), texts = new Map();
-  for (const { time, slot, entry } of resets.sort(reportOrder)) {
+  const effects = new Map(), texts = new Map(), holdUntil = new Map();
+  for (const { time, slot, entry, until } of resets.sort(reportOrder)) {
     if (entry) {
       const previous = texts.get(slot);
       if (previous) previous.textUntil = Math.min(previous.textUntil, time);
       texts.set(slot, entry);
       if (entry.n.mine || !hit(entry.n.judgement?.grade)) continue;
+      // HoldDrop clears lane bursts every body update, even after a missed
+      // head. Its own tail burst starts after the final reset on this frame.
+      const activeUntil = holdUntil.get(slot);
+      if (activeUntil > time || (activeUntil === time && entry.n.kind !== 'hold'))
+        entry.effectUntil = time;
+    } else {
+      holdUntil.set(slot, Math.max(holdUntil.get(slot) ?? -Infinity, until));
     }
     const previous = effects.get(slot);
     if (previous) previous.effectUntil = Math.min(previous.effectUntil, time);

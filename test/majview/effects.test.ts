@@ -128,6 +128,16 @@ describe('Game judgment effects', () => {
     expect(second.judges.draw).toHaveBeenCalled();
   });
 
+  it('draws a Touch burst above the label layer, keeping TouchHold with lane bursts', () => {
+    const target = { ...board(), touchEffects: layer() };
+    const p = sensorPoint('C', 1);
+    drawJudgement(target, { ...tap, area: 'C', kind: 'touch' }, p, 1.1, entry);
+    expect(target.touchEffects.draw.mock.calls[0][0]).toBe('toucheff');
+    expect(target.effects.draw).not.toHaveBeenCalled();
+    drawJudgement(target, { ...tap, area: 'C', kind: 'touchHold' }, p, 1.1, entry);
+    expect(target.effects.draw.mock.calls[0][0]).toBe('hex');
+  });
+
   it('recovers hold rings, head tint and on/off textures after seeking across releases', () => {
     const hold = { ...tap, kind: 'hold', end: 3, judgement: {
       time: 3, grade: 1, headGrade: 4, headTime: 1.06, held: [{ start: 1.06, end: 2 }, { start: 2.4, end: 3 }],

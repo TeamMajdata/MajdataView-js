@@ -72,4 +72,32 @@ describe('Game note and effect depth', () => {
     const same = { ...sensor, time: 2, end: 2, area: 'D' };
     expect(hanabiTimeline([hold, same]).map((n: { area: string }) => n.area)).toEqual(['D', 'C']);
   });
+
+  it('resets the lane burst but retains the label through a missed Hold head and body', () => {
+    // GameplayRig at 120 Hz. A missed head starts clearing on frame 139.
+    const tapAt = (f: number) => ({ ...base, time: f / 120, end: f / 120 });
+    const missed = { ...base, kind: 'hold', end: 2, judgement: {
+      headGrade: 0, headTime: 139 / 120, grade: 0, time: 2,
+    } };
+    const [before, , during, after] = displayIndex([tapAt(115), missed, tapAt(155), tapAt(243)], settings, 120);
+    expect(before.effectUntil).toBe(139 / 120);
+    expect(before.textUntil).toBe(155 / 120);
+    expect(during.effectUntil).toBe(155 / 120);
+    expect(during.textUntil).toBe(2);
+    expect(after.effectUntil).toBeGreaterThan(after.n.time);
+  });
+
+  it('resets once on avoiding a mine and starts automatic Hold resets after the head frame', () => {
+    const earlier = { ...base, time: 0.9, end: 0.9 };
+    const later = { ...base, time: 1.1, end: 1.1 };
+    const long = { ...base, kind: 'hold', end: 2 };
+    const mine = { ...long, mine: true, judgement: { time: 2, grade: 7, headTime: 127 / 120, headGrade: 7 } };
+    const [first, , last] = displayIndex([earlier, mine, later], settings, 120);
+    expect(first.effectUntil).toBe(127 / 120);
+    expect(last.effectUntil).toBeGreaterThan(later.end);
+    const head = { ...long, judgement: { time: 2, grade: 7, headTime: 118 / 120, headGrade: 7 } };
+    const [before, tail] = displayIndex([earlier, head], settings, 120, true);
+    expect(before.effectUntil).toBe(119 / 120);
+    expect(tail.effectUntil).toBeGreaterThan(2);
+  });
 });

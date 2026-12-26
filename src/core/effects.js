@@ -66,7 +66,7 @@ export function drawJudgement(board, note, p, time, entry) {
   const angle = p.x || p.y ? Math.atan2(p.x, -p.y) : 0;
   if (!miss && time < entry.effectUntil) {
     if (touch) {
-      drawBurst(board.effects, animations.touch, frame, p, angle, null, animations.touchTint[grade]);
+      drawBurst(board.touchEffects ?? board.effects, animations.touch, frame, p, angle, null, animations.touchTint[grade]);
     } else {
       // TouchHoldEffectDisplayer inherits TapEffectDisplayer, including break stars.
       const clip = note.brk || grade === 'perfect' ? animations.tap : animations[grade];

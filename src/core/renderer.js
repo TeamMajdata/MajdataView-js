@@ -205,13 +205,16 @@ export class Board {
     this.touches = new Layer(this.root, skin);
     this.effects = new Layer(this.root, skin);
     this.judges = new Layer(this.root, skin);
+    // TouchEffect's circle and stars are at Z -6.8, in front of the
+    // labels at -6.40015. Tap and TouchHold bursts are behind them.
+    this.touchEffects = new Layer(this.root, skin);
     addJudgeFallbacks(skin, (canvas) => {
       const { source } = Texture.from(canvas, true);
       return (y, height) => new Texture({ source, frame: new Rectangle(0, y, canvas.width, height) });
     });
     this.layers = [
       this.base, this.trails, this.stars, this.slideOk, this.lines, this.eachLines, this.notes,
-      this.holdBorders, this.touchBorders, this.touches, this.effects, this.judges,
+      this.holdBorders, this.touchBorders, this.touches, this.effects, this.judges, this.touchEffects,
     ];
     this.visible = [];
     this.slideResults = [];
@@ -255,7 +258,7 @@ export class Board {
   setChart(chart, settings) {
     this.chart = chart;
     this.settings = settings;
-    this.index = displayIndex(chart.notes, settings, gameFrameRate(chart));
+    this.index = displayIndex(chart.notes, settings, gameFrameRate(chart), !!chart.autoplayFrameRate);
     this.touchStacks = buildTouchStacks(this.index);
     this.eachLinks = bindEachLines(chart.notes);
     this.fires = hanabiTimeline(chart.notes);
