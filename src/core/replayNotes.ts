@@ -257,7 +257,10 @@ function judgeHoldMine(n: Note, head: ReplayJudgement, inputs: ReplayInputs): Re
 
 /** Precompute Game's default modern judgments on the music clock for frame-independent seeking. */
 export function judgeNotes<T extends Note>(notes: readonly T[], inputs: ReplayInputs): Map<T, ReplayJudgement> {
-  const targets = notes.filter((n) => n.kind !== 'slide').sort((a, b) => a.time - b.time);
+  // NoteLoader.NoteFolding enqueues ordinary notes before spawning the slide heads
+  // of the same timing point. Keep chart order within each of those two groups.
+  const targets = notes.filter((n) => n.kind !== 'slide')
+    .sort((a, b) => a.time - b.time || Number(a.kind === 'star') - Number(b.kind === 'star'));
   const heads = judgeHeads(targets, inputs);
   const contacts = new Map<Note, ReplayPress[]>();
   for (const n of targets) {

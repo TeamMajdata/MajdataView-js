@@ -60,6 +60,17 @@ describe('Game head judgment on IORecorder timestamps', () => {
     expect(play(notes, down(128), down(136), down(33)).map((j) => j.grade)).toEqual([0, 7]);
   });
 
+  it('enqueues ordinary notes before same-lane slide heads at each timing point', () => {
+    const { notes } = compileChart({ inote_1: '(120){4}1b-5[4:1]/1,2-6[4:1]/2h[4:1],', first: '1' }, 0);
+    const [star, , ordinary, nextStar, , long] = notes;
+    const results = judgeNotes(notes, indexReplay([down(128), down(129, 1.5)]));
+    expect(results.get(ordinary)?.grade).toBe(7);
+    expect(results.get(long)?.headGrade).toBe(7);
+    expect(results.get(star)?.grade).toBe(0);
+    expect(results.get(nextStar)?.grade).toBe(0);
+    expect(notes[0]).toBe(star);
+  });
+
   it('respects lane FIFO and release / re-press pairs within one millisecond', () => {
     const notes = [tap(1, 1.1), tap(), tap(1, 1.2)];
     const [second, first, third] = play(notes, down(0, 1.1), up(0, 1.1), down(0, 1.1));
