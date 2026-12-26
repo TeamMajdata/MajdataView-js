@@ -55,6 +55,10 @@ export interface ReplayJudgement {
 
 // Game compares single-precision deltas in milliseconds. Keep chart and
 // display times as doubles, rounding only where the C# judgement code does.
+// A fractional &first can change which side of a Single boundary the sum
+// lands on. The compiler supplies an override only where they differ.
+export const gameNoteTime = (n: { time: number; gameTime?: number }) => n.gameTime ?? Math.fround(n.time);
+export const gameSlideStart = (n: { travel: number; gameTravel?: number }) => n.gameTravel ?? Math.fround(n.travel);
 export const gameMilliseconds = (seconds: number) => Math.fround(Math.fround(seconds) * 1000);
 const frameMs = gameMilliseconds(1 / 60);
 export const frameWindow = (frames: number) => Math.fround(frames * frameMs);

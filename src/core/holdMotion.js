@@ -1,4 +1,4 @@
-import { firstSample, sensorId } from './replay';
+import { firstSample, gameNoteTime, sensorId } from './replay';
 
 const f32 = Math.fround;
 
@@ -9,7 +9,7 @@ export function holdBodyTime(n, fps) {
   if (n.judgement?.bodyTime !== undefined) return n.judgement.bodyTime ?? Infinity;
   const lead = n.kind === 'touchHold' ? 15 : 6;
   if (!fps) return n.end > n.time + (lead + 12) / 60 ? n.time + lead / 60 : Infinity;
-  const target = f32(n.time), length = f32(n.end - n.time);
+  const target = gameNoteTime(n), length = f32(n.end - n.time);
   const head = f32(lead * f32(1 / 60)), tail = f32(12 * f32(1 / 60));
   if (length <= f32(head + tail)) return Infinity;
   const from = f32(target + head), to = f32(f32(target + length) - tail);

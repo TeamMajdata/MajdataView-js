@@ -1,5 +1,5 @@
 import {
-  firstSample, frameAtOrAfter, frameWindow, gameMilliseconds,
+  firstSample, frameAtOrAfter, frameWindow, gameMilliseconds, gameNoteTime, gameSlideStart,
   type ReplayEvent, type ReplayInputs, type ReplayJudgement,
 } from './replay';
 import { autoHiddenArrows } from './slideMotion.js';
@@ -77,11 +77,11 @@ const f32 = Math.fround;
 const [perfect, maxExtra, great1, great2, great3, good] = [14, 22, 21, 25, 29, 36].map(frameWindow);
 
 function gameTiming(note: SlideNote) {
-  const start = f32(note.travel);
+  const start = gameSlideStart(note);
   const length = f32(note.end - note.travel);
   const ratio = f32(note.slidePath.slideConst);
   return {
-    length,
+    start, length,
     arrival: f32(start + length),
     target: f32(start + f32(length * f32(1 - ratio))),
     wait: f32(length * ratio),
@@ -133,8 +133,8 @@ function finishSlide(note: SlideNote, time: number, timing: GameTiming, fps?: nu
   }
   // The guide star stays until End() emits the score, break sound and SlideOK.
   // WifiDrop leaves ConnectInfo.StartTiming at zero.
-  const start = note.slidePath.wifi ? 0 : note.travel;
-  const early = fps ? f32(f32(start) - f32(time)) : start - time;
+  const start = note.slidePath.wifi ? 0 : fps ? timing.start : note.travel;
+  const early = fps ? f32(start - f32(time)) : start - time;
   const wait = fps ? timing.wait : (note.end - note.travel) * note.slidePath.slideConst;
   const delay = early > 0 ? early / 2 : diff >= good ? 0.05 : wait;
   return { time: resultTime(time, delay, fps), grade };
@@ -169,7 +169,7 @@ export function autoSlide(note: SlideNote, fps: number): ReplayJudgement {
   const { arrival, length, target, wait } = timing;
   const { wifi, bars } = note.slidePath;
   const nextFrame = (time: number) => (Math.round(time * fps) + 1) / fps;
-  const start = Math.max(f32(note.time), f32(note.travel));
+  const start = Math.max(gameNoteTime(note), timing.start);
   const enabled = nextFrame(firstSample(start, fps, (at) => at > start));
   const cutoff = f32(arrival + f32(good / 1000));
   const timeout = firstSample(cutoff, fps, (at) => at > cutoff);
@@ -246,7 +246,7 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
   const { bars, queues: table, slideConst, wifi } = note.slidePath;
   const queues = table.map((areas) => ({ areas, index: 0, seen: new Set<number>() }));
   const open = fps
-    ? firstSample(note.time - 0.05, fps, (at) => f32(at - f32(note.time)) >= f32(-0.05))
+    ? firstSample(note.time - 0.05, fps, (at) => f32(at - gameNoteTime(note)) >= f32(-0.05))
     : note.time - 0.05;
   const timing = gameTiming(note);
   const target = note.end - (note.end - note.travel) * slideConst;

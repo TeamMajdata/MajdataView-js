@@ -2,7 +2,7 @@ import { holdBodyTime } from './holdMotion.js';
 import { drawHoldEffect, drawJudgement, hasHoldEffect, heldAt } from './effects.js';
 import { laneAngle, lanePoint } from './geometry.js';
 import { drawBreak, drawShine, exTint, NOTE_APPEAR_RATE, variant } from './noteStyle.js';
-import { firstSample } from './replay';
+import { firstSample, gameNoteTime } from './replay';
 import { starSpin } from './slideMotion.js';
 import { gameFrameRate, holdSpan } from './timeline.js';
 
@@ -68,14 +68,14 @@ function drawLines(board, n, time, speed, angle, radius, scaling, star) {
   if (!binding || time >= binding.until) return;
   // Unlike the notes, CreateEachLine uses signed HS for the pool admission time.
   if (speed < 0) {
-    const appear = f32(f32(n.time) - lead(speed));
+    const appear = f32(gameNoteTime(n) - lead(speed));
     if (!admitted(time, appear)) return;
     // If a reverse Tap has already crossed the inner circle on this line's
     // first frame, EachLineDrop stays in Scaling even as the Tap runs on.
     if (n.kind !== 'hold' && radius < 122.5) {
       const fps = gameFrameRate(board.chart);
       const first = fps ? firstSample(appear - 0.15, fps, (at) => admitted(at, appear)) : appear - 0.15;
-      const start = distance(f32(f32(first) - f32(n.time)), f32(speed));
+      const start = distance(f32(f32(first) - gameNoteTime(n)), f32(speed));
       if (f32(f32(start * rate) + initial) <= f32(0.3)) return;
       if (start < inner) scale = 122.5 / 480;
     }
@@ -109,7 +109,7 @@ function holdPose(n, time, speed, elapsed, head, scaling, factor, fps) {
   if (elapsed >= length) {
     let size = 140, endVisible = true;
     if (fps) {
-      const target = f32(n.time);
+      const target = gameNoteTime(n);
       const arrival = firstSample(n.end, fps, (at) => f32(at - target) >= length);
       const prev = f32(f32(arrival - 1 / fps) - target);
       const a = distance(prev, speed), b = distance(f32(prev - length), speed);
@@ -167,10 +167,10 @@ export function drawLaneNote(board, n, time, speed, entry) {
   }
   const hold = n.kind === 'hold';
   const angle = laneAngle(n.lane);
-  const elapsed = f32(f32(time) - f32(n.time));
+  const elapsed = f32(f32(time) - gameNoteTime(n));
   const scroll = f32(hold ? Math.abs(speed) : speed);
   if (scroll < 0) {
-    const appear = f32(f32(n.time) - Math.max(lead(-scroll), f32(0.15)));
+    const appear = f32(gameNoteTime(n) - Math.max(lead(-scroll), f32(0.15)));
     if (!admitted(time, appear)) return;
   }
   const head = distance(elapsed, scroll);

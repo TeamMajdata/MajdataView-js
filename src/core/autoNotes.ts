@@ -1,4 +1,4 @@
-import { firstSample, frameWindow, type ReplayJudgement } from './replay';
+import { firstSample, frameWindow, gameNoteTime, type ReplayJudgement } from './replay';
 
 type Note = { kind: string; time: number; end: number; mine?: boolean };
 const f32 = Math.fround;
@@ -9,7 +9,7 @@ const frames = (count: number) => f32(count * f32(1 / 60));
 
 /** Game's Enable autoplay for a single Tap, Star, Touch, Hold or TouchHold. */
 export function autoNote(n: Note, fps: number): ReplayJudgement {
-  const target = f32(n.time);
+  const target = gameNoteTime(n);
   const elapsed = (at: number) => f32(at - target);
   const threshold = n.kind === 'touch' ? 0 : mineWindow;
   // TouchHoldDrop also calls Autoplay for mines. MineHeadCheck takes

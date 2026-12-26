@@ -1,4 +1,4 @@
-import { firstSample, frameWindow, gameMilliseconds, sensorId, type ReplayInputs, type ReplayJudgement, type ReplayPress } from './replay';
+import { firstSample, frameWindow, gameMilliseconds, gameNoteTime, sensorId, type ReplayInputs, type ReplayJudgement, type ReplayPress } from './replay';
 import { addReleaseFrames, sampleNoteFrames, type NoteFrame } from './replayNoteFrames';
 import { lowerBound } from './timeline.js';
 
@@ -111,7 +111,7 @@ function judgeHeads(notes: readonly Note[], inputs: ReplayInputs) {
       const n = queue.at(-1)!;
       // TooLateCheck compares a delta, JudgableRange compares absolute
       // endpoints. These round differently at exactly 150 or 300 ms.
-      const at = f32(time), target = f32(n.time), diff = f32(at - target);
+      const at = f32(time), target = gameNoteTime(n), diff = f32(at - target);
       const early = n.mine && !touch(n) ? MINE_WINDOW : TAP_WINDOW;
       const late = n.mine ? (touch(n) ? 0 : MINE_WINDOW) : (touch(n) ? TOUCH_WINDOW : TAP_WINDOW);
       if (hits.has(n) || at > f32(target + late) || (!n.mine && diff > late)) {
@@ -274,7 +274,7 @@ const gameFrames = (count: number) => f32(count * f32(FRAME));
 // HoldDrop / TouchHoldDrop check only the middle of the body. Keep the head
 // and the last sampled body state separate: a missed head can still recover.
 function sampledHold(n: Note, fps: number, group?: BodyGroup) {
-  const isTouch = touch(n), target = f32(n.time), length = f32(n.end - n.time);
+  const isTouch = touch(n), target = gameNoteTime(n), length = f32(n.end - n.time);
   const ignoreHead = gameFrames(isTouch ? 15 : 6), ignoreTail = gameFrames(12);
   const duration = f32(length - f32(ignoreHead + ignoreTail));
   const from = f32(target + ignoreHead), to = f32(f32(target + length) - ignoreTail);
@@ -374,7 +374,7 @@ function judgeSampled<T extends Note>(notes: T[], inputs: ReplayInputs, fps: num
   }
   const counts = new Uint32Array(8 + 33), current = new Uint32Array(8 + 33);
   sampleNoteFrames(notes, inputs.events, fps, (n) => {
-    const isTouch = touch(n), target = f32(n.time), zone = sensor(n);
+    const isTouch = touch(n), target = gameNoteTime(n), zone = sensor(n);
     const queue = isTouch ? 8 + zone : zone, index = counts[queue]++;
     const group = heads.get(n), body = hold(n) ? sampledHold(n, fps, bodies.get(n)) : undefined;
     const late = isTouch ? TOUCH_WINDOW : TAP_WINDOW;

@@ -228,6 +228,25 @@ describe('Game mines', () => {
 // Reference cases from the Game OnPreUpdate / End methods driven with a
 // fixed-rate clock and IORecorder press times. Returned times stay in seconds.
 describe('sampled Game updates', () => {
+  it('adds the Single chart offset before rounding tap, hold and touch targets', () => {
+    const { notes } = compileChart({ first: '1.502', inote_1: '(120){4},1/2h[16:1]/B1,,,,E' }, 0);
+    const [tap, long, touch] = sampled(120, notes,
+      down(129, 1.952), down(128, 2.052), up(128, 2.102), up(129, 2.152), down(8, 2.202), up(8, 2.242));
+    // Game's target is 2.00199986f. Rounding 2.002 directly would score
+    // 5, 10 and 5, despite the same input timestamps and sampling frames.
+    expect(notes.map((n) => n.time)).toEqual([2.002, 2.002, 2.002]);
+    expect(tap).toMatchObject({ time: 247 / 120, grade: 4 });
+    expect(long).toMatchObject({ headTime: 235 / 120, headGrade: 9, time: 256 / 120, grade: 9 });
+    expect(touch).toMatchObject({ time: 265 / 120, grade: 4 });
+  });
+
+  it('uses the same offset when admitting fast notes to their pools', () => {
+    const { notes } = compileChart({ first: '1.2', inote_1: '(150){16},<HS*8>1/B1,E' }, 0);
+    const results = sampled(5, notes, down(128, 1.2), down(8, 1.2), up(128, 1.21), up(8, 1.21));
+    // Both notes enter the pool at 1.2 s, after the frame consumes clicks.
+    expect(results.map((r) => [r.time, r.grade])).toEqual([[1.6, 0], [1.8, 0]]);
+  });
+
   it('uses physical click time for the grade and the update time for the result', () => {
     expect(sampled(60, [tap(1, 0)], down(128, -0.017))[0]).toMatchObject({ grade: 8, time: -1 / 60 });
     expect(sampled(59.94, [tap()], down(128))[0]).toMatchObject({ grade: 7, time: 60 / 59.94 });

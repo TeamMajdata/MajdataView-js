@@ -1,10 +1,10 @@
 import { clamp } from './geometry.js';
-import { firstSample } from './replay';
+import { firstSample, gameNoteTime, gameSlideStart } from './replay';
 import { upperBound } from './timeline.js';
 
 const f32 = Math.fround;
-const fadeStart = (n, speed) => f32(f32(n.time) - f32(f32(3.926913) / Math.abs(f32(speed))));
-const fullOpacityTime = (n) => f32(f32(n.time) - f32(0.05));
+const fadeStart = (n, speed) => f32(gameNoteTime(n) - f32(f32(3.926913) / Math.abs(f32(speed))));
+const fullOpacityTime = (n) => f32(gameNoteTime(n) - f32(0.05));
 
 // BreakMaterial starts on the first update strictly after this boundary.
 export function slideFadeComplete(n, time) {
@@ -32,7 +32,7 @@ export function slideFadeIn(n, time, speed) {
 // TapDrop rotates even on the first scaling frame. Reverse taps enter
 // Running immediately when NotePool admits them, 150 ms before AppearTiming.
 function firstSpinFrame(n, speed, rate, fps) {
-  const head = f32(n.time);
+  const head = gameNoteTime(n);
   const initial = f32(1 - f32(rate * f32(1.225)));
   const outer = f32(4.8);
   const lead = f32(f32(initial + f32(outer * rate)) / f32(Math.abs(speed) * rate));
@@ -67,7 +67,7 @@ export function starSpin(n, elapsed, speed, appearRate, fps) {
 }
 
 export function slideProgress(n, time) {
-  const now = f32(time), start = f32(n.travel);
+  const now = f32(time), start = gameSlideStart(n);
   if (now < start) return 0;
   const length = f32(n.end - n.travel);
   if (!(length > 0)) return 1;
@@ -79,7 +79,7 @@ export function slideProgress(n, time) {
 }
 
 export function guideAlpha(n, time) {
-  const now = f32(time), head = f32(n.time), start = f32(n.travel);
+  const now = f32(time), head = gameNoteTime(n), start = gameSlideStart(n);
   if (now <= head) return 0;
   return now >= start ? 1 : clamp(f32(1 - f32(f32(start - now) / f32(start - head))));
 }
@@ -142,7 +142,7 @@ export function hiddenArrows(n, time, progress) {
     return events[i - 1]?.hidden ?? 0;
   }
   if (n.mine) {
-    const judgeTime = f32(f32(n.travel) + f32(f32(n.end - n.travel) * f32(1 - f32(path.slideConst))));
+    const judgeTime = f32(gameSlideStart(n) + f32(f32(n.end - n.travel) * f32(1 - f32(path.slideConst))));
     if (f32(time) >= judgeTime) return path.bars.length;
   }
   return autoHiddenArrows(path, progress);

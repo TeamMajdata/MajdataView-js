@@ -969,7 +969,10 @@ export function compileChart(fields, difficulty) {
   const text = fields['inote_' + (difficulty + 1)];
   if (!text) throw Error('This difficulty has no chart.');
   const offset = Number(fields['first_' + (difficulty + 1)] ?? fields.first ?? 0);
-  if (!Number.isFinite(offset)) throw Error('Invalid chart offset.');
+  // GamePlayManager passes a Single to AddOffset, which adds it to Double
+  // timing points. Keep the exact authoring times for the editor and audio.
+  const gameOffset = f32(offset);
+  if (!Number.isFinite(gameOffset)) throw Error('Invalid chart offset.');
 
   const parsed = parseChart(text);
   const notes = [];
@@ -1017,6 +1020,8 @@ export function compileChart(fields, difficulty) {
       // heads together. Preserve the chart indices for seeking and export.
       n.slideOrder = slideOrder++;
       n.travel = note.slideStart + offset;
+      const gameTravel = f32(note.slideStart + gameOffset);
+      if (gameTravel !== f32(n.travel)) n.gameTravel = gameTravel;
       n.end = n.travel + note.slideTime;
       try {
         n.segments = slideSegments(note, timingPoint.bpm, note.slideTime, n.travel);
@@ -1081,6 +1086,10 @@ export function compileChart(fields, difficulty) {
       const b = ring[1].lane;
       const delta = (b - a + 8) % 8;
       if (delta) ring[0].link = { lane: delta > 4 ? b : a, length: Math.min(delta, 8 - delta) };
+    }
+    const gameTime = f32(timingPoint.time + gameOffset);
+    if (gameTime !== f32(time)) {
+      for (const n of group) n.gameTime = gameTime;
     }
     notes.push(...group);
   }

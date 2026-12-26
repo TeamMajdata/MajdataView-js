@@ -1,5 +1,5 @@
 import { createScoreAccumulator, replayAccuracy } from './replayScore';
-import { firstSample } from './replay';
+import { firstSample, gameNoteTime } from './replay';
 import { bindHoldEffects } from './holdMotion.js';
 
 export const channels = {
@@ -202,7 +202,7 @@ export function replayAppearance(n) {
     : f32(scaledDistance / f32(f32(defaultScroll * speed) * appearRate));
   // Only pooled notes use the 150 ms minimum. At the default fade offset
   // AddSlideToQueue's appearance always precedes its fade-in.
-  return f32(f32(n.time) - (n.kind === 'slide' ? lead : Math.max(lead, f32(0.15))));
+  return f32(gameNoteTime(n) - (n.kind === 'slide' ? lead : Math.max(lead, f32(0.15))));
 }
 
 // HoldDrop.OnUpdate keeps the body between two distances, in 1080px disc units where the
@@ -246,7 +246,7 @@ export function displayIndex(notes, settings, fps, autoplay = false) {
       // TouchDrop registers only after the first positive opacity update.
       // An early head press can start its feedback before the fans appear.
       registered = fps && Number.isFinite(lead)
-        ? firstSample(n.time - lead, fps, (at) => f32(at - f32(n.time)) > -lead)
+        ? firstSample(n.time - lead, fps, (at) => f32(at - gameNoteTime(n)) > -lead)
         : n.time - lead;
     } else if (speed < 0 && (n.kind === 'tap' || n.kind === 'star'))
       lead = Math.max(lead, 0.15) + 0.15;

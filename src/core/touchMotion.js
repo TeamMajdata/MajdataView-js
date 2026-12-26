@@ -3,7 +3,7 @@ import { Container } from 'pixi.js';
 import { drawHoldEffect, drawJudgement, hasHoldEffect, heldAt } from './effects.js';
 import { clamp, sensorPoint } from './geometry.js';
 import { drawBreak, variant } from './noteStyle.js';
-import { sensorId } from './replay';
+import { gameNoteTime, sensorId } from './replay';
 import { createSpriteMesh, setSpriteFrame } from './spriteMaterial.js';
 import { gameFrameRate, judgementTime, touchDuration, upperBound } from './timeline.js';
 
@@ -114,7 +114,7 @@ export function drawTouch(board, note, time, slots, entry) {
   }
   const hold = note.kind === 'touchHold';
   const held = hold && heldAt(note, time);
-  const elapsed = f32(f32(time) - f32(note.time));
+  const elapsed = f32(f32(time) - gameNoteTime(note));
   const pose = touchPose(elapsed, f32(f32(board.settings.TouchSpeed / 10) * f32(note.speed)));
   if (!pose && !held) return;
   const id = sensorId(note.area, note.lane);

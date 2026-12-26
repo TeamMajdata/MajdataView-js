@@ -14,6 +14,13 @@ const up = (inputId: number, time: number): ReplayEvent => ({ inputId, time, sta
 const press = (inputId: number, start: number, end: number) => [down(inputId, start), up(inputId, end)];
 
 describe('Game slide replay', () => {
+  it('checks the first slide sensor on the same 50 ms boundary as the Game clock', () => {
+    const { notes } = compileChart({ first: '2.55', inote_1: '(150){16},1?-3[2:1],E' }, 0);
+    const result = judgeSlide(notes[0], indexReplay([...press(9, 2.558, 2.602), ...press(2, 3.6, 4)], 120));
+    // The B2 press is still held on frame 312 but has ended on frame 313.
+    expect(result).toMatchObject({ slideStart: 312 / 120, time: 452 / 120, grade: 7 });
+  });
+
   it('samples already held sensors, hides arrows on press and release, then lets the star finish', () => {
     const note = slide('1-5');
     const inputs = indexReplay([
