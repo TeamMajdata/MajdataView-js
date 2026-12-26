@@ -1,13 +1,14 @@
 import { NOTE_APPEAR_RATE, shine, variant } from './noteStyle.js';
 import { bindEachLines, drawLaneNote } from './laneMotion.js';
 import { createShineMesh, setSpriteFrame } from './spriteMaterial.js';
-import { Application, Assets, Container, Graphics, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js';
+import { drawTouch, drawTouchBorders, TouchHoldBorders } from './touchMotion.js';
+import { Application, Assets, Container, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js';
 import animations from './generated/effects.json' with { type: 'json' };
-import { addJudgeFallbacks, drawHoldEffect, drawJudgement, heldAt } from './effects.js';
+import { addJudgeFallbacks } from './effects.js';
 import { createHanabiRays } from './hanabi.js';
 import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
-import { clamp, sensorPoint } from './geometry.js';
-import { displayIndex, hanabiTimeline, lowerBound, upperBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
+import { sensorPoint } from './geometry.js';
+import { displayIndex, hanabiTimeline, lowerBound, upperBound, scoreTimeline, scoreAt } from './timeline.js';
 import {
   guideAlpha, guidePose, hiddenArrows, slideFadeIn, slideProgress,
   slideResultAlpha, slideResultBrightness, slideResultTexture,
@@ -100,10 +101,6 @@ class Layer {
       }
       this.container.addChildAt(sprite, slot);
     }
-    if (sprite.mask) {
-      sprite.progressMask.visible = false;
-      sprite.mask = null;
-    }
     sprite.tint = tint;
     sprite.blendMode = blend;
     sprite.alpha = alpha;
@@ -194,7 +191,8 @@ export class Board {
     this.lines = new Layer(this.root, skin, skin.rings);
     this.eachLines = new Layer(this.root, skin, skin.rings);
     this.notes = new Layer(this.root, skin);
-    this.holdBorders = new Layer(this.root, skin);
+    this.holdBorders = new TouchHoldBorders(this.root, skin);
+    this.touchBorders = new Layer(this.root, skin);
     this.touches = new Layer(this.root, skin);
     this.effects = new Layer(this.root, skin);
     this.judges = new Layer(this.root, skin);
@@ -202,7 +200,10 @@ export class Board {
       const { source } = Texture.from(canvas, true);
       return (y, height) => new Texture({ source, frame: new Rectangle(0, y, canvas.width, height) });
     });
-    this.layers = [this.base, this.trails, this.stars, this.slideOk, this.lines, this.eachLines, this.notes, this.holdBorders, this.touches, this.effects, this.judges];
+    this.layers = [
+      this.base, this.trails, this.stars, this.slideOk, this.lines, this.eachLines, this.notes,
+      this.holdBorders, this.touchBorders, this.touches, this.effects, this.judges,
+    ];
     this.visible = [];
     this.fireLayer = new Container();
     this.root.addChildAt(this.fireLayer, 1);
@@ -215,8 +216,6 @@ export class Board {
     this.comboValue = ui.comboValue ?? null;
     this.counter = ui.counter ?? null;
     this.summary = ui.summary ?? null;
-    this.maskLayer = new Container();
-    this.root.addChild(this.maskLayer);
     this.chart = null;
     this.lastTime = 0;
     // 帧率诊断（由 MajView 在开发期打开）：打开后每帧记录分段耗时与精灵数
@@ -289,6 +288,7 @@ export class Board {
         } else if (n.kind.startsWith('touch')) this.touch(n, time, slots, e);
         else this.laneNote(n, time, e.speed, e);
       }
+      drawTouchBorders(this, slots);
       if (classic) for (const e of visible) if (e.n.kind === 'slide') this.slide(e.n, time, e.speed);
       if (this.feedback && !this.hideNotes) drawReplayInputs(this.effects, this.feedback, time);
       const count = upperBound(this.scores, time, (entry) => entry.time);
@@ -327,88 +327,7 @@ export class Board {
     drawLaneNote(this, n, time, speed, entry);
   }
   touch(n, time, slots, entry) {
-    const p = sensorPoint(n.area, n.lane),
-      elapsed = time - n.time;
-    if (time >= (n.judgement?.time ?? n.end)) {
-      drawJudgement(this, n, p, time, entry);
-      return;
-    }
-    const duration = touchDuration((this.settings.TouchSpeed / 10) * Math.abs(n.speed));
-    const alpha = Number.isFinite(duration) ? clamp((duration + elapsed) / (0.2 * duration)) : 1;
-    if (!alpha) return;
-    // Play TouchDrop：扇叶距离 0.226 + clamp((0.42 − e^(8·0.43·t/移动时长 − 0.85)) × 0.75, 0, 0.30)，移动时长 = 0.8 × 总时长
-    const gap = 22.6 + 100 * clamp((0.42 - Math.exp((8 * 0.43 * elapsed) / (0.8 * duration) - 0.85)) * 0.75, 0, 0.3);
-    const hold = n.kind === 'touchHold';
-    const style = variant(n);
-    for (let i = 0; i < 4; i++) {
-      const angle = (hold ? Math.PI / 4 : 0) + (i * Math.PI) / 2;
-      let fan;
-      if (hold) {
-        const key = (n.brk ? 'touchhold_break_' : 'touchhold_') + i;
-        if (n.mine) fan = 'touchhold_mine_' + i;
-        else if (this.skin[key]) fan = key;
-        else fan = 'touchhold_0' + (n.brk ? i + 1 : 4 - i);
-      } else {
-        fan = style === '_each' ? 'toucheach_01' : style ? 'touch' + style : 'touch_01';
-      }
-      this.touches.draw(
-        fan,
-        p.x + Math.sin(angle) * gap,
-        p.y - Math.cos(angle) * gap,
-        angle + Math.PI,
-        1,
-        1,
-        alpha,
-      );
-    }
-    const point = n.mine
-      ? n.brk
-        ? 'touch_break_point_mine'
-        : 'touch_point_mine'
-      : n.brk
-        ? 'touch_break_point'
-        : n.each
-          ? 'toucheachpoint'
-          : 'touchpoint';
-    // 中心点不跟着淡入（Play 只给扇叶设透明度）
-    this.touches.draw(point, p.x, p.y);
-    if (!hold && elapsed >= 0) this.touches.draw('touchjust', p.x, p.y);
-    if (hold) {
-      const held = heldAt(n, time);
-      if (held) drawHoldEffect(this.effects, p, time - (n.judgement?.headTime ?? n.time), n.judgement?.headGrade);
-      const progress = n.end === n.time ? 1 : clamp(elapsed / (n.end - n.time));
-      if (progress > 0) {
-        const released = !held && time >= n.time + 15 / 60 && n.end > n.time + 27 / 60;
-        let key = n.brk ? 'touchhold_break_border' : 'touchhold_border';
-        if (n.mine) key = 'touchhold_break_mine';
-        else if (released && this.skin.touchhold_off) key = 'touchhold_off';
-        const border = this.holdBorders.draw(this.skin[key] ? key : 'touchholdborder', p.x, p.y, 0, 1, 1, alpha);
-        if (!border) return;
-        let mask = border.progressMask;
-        if (!mask) {
-          mask = border.progressMask = new Graphics();
-          this.maskLayer.addChild(mask);
-        }
-        mask
-          .clear()
-          .moveTo(0, 0)
-          .arc(0, 0, 160, -Math.PI / 2, -Math.PI / 2 + progress * 2 * Math.PI)
-          .closePath()
-          .fill(0xffffff);
-        mask.visible = true;
-        mask.position.set(p.x, p.y);
-        border.mask = mask;
-      }
-    } else {
-      const id = n.area + n.lane,
-        overlap = slots.get(id) ?? 0;
-      slots.set(id, overlap + 1);
-      if (overlap === 1 || overlap === 2) {
-        const border =
-          style === '_each' ? 'toucheachborder_0' : style ? 'touch' + style + '_border_' : 'touchborder_0';
-        this.touches.draw(border + Math.min(3, 1 + overlap), p.x, p.y, 0, 1, 1, alpha);
-      }
-    }
+    drawTouch(this, n, time, slots, entry);
   }
   slide(n, time, speed) {
     const path = n.slidePath;
