@@ -45,6 +45,8 @@ export interface ReplayJudgement {
   headTime?: number;
   headGrade?: number;
   held?: ReplayPress[];
+  /** Delayed first press/release of the body, or null if grace covered every check. */
+  bodyTime?: number | null;
   /** First body update requesting the TouchHold riser, when sampled separately. */
   riserStart?: number;
   slideStart?: number;

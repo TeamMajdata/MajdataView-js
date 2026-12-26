@@ -18,8 +18,16 @@ export function heldAt(note, time) {
     return (result?.headGrade ?? 7) === 7 && time >= start;
   }
   if (!result?.held) return time >= note.time;
-  const i = upperBound(result.held, time, (span) => span.start) - 1;
-  return i >= 0 && time < result.held[i].end;
+  return inSpan(result.held, time);
+}
+
+function inSpan(spans, time) {
+  const i = upperBound(spans, time, (span) => span.start) - 1;
+  return i >= 0 && time < spans[i].end;
+}
+
+export function hasHoldEffect(entry, time) {
+  return !entry?.rings || inSpan(entry.rings, time);
 }
 
 export function drawHoldEffect(layer, p, time, headGrade) {

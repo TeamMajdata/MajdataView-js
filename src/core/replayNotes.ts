@@ -284,6 +284,7 @@ function sampledHold(n: Note, fps: number, group?: BodyGroup) {
   const step = f32(1 / fps), held: ReplayPress[] = [];
   let active: number | undefined, headShown = false, registered = false, releasing = false;
   let state: 'idle' | 'pressed' | 'released' = 'idle';
+  let bodyTime: number | null = null;
   let released = 0, pending = 0;
 
   function stop(time: number) {
@@ -333,6 +334,7 @@ function sampledHold(n: Note, fps: number, group?: BodyGroup) {
           state = 'released';
           releasing = true;
         }
+        if (state !== 'idle') bodyTime ??= time;
       }
     }
     const collision = n.mine && (on || head?.direct);
@@ -353,7 +355,11 @@ function sampledHold(n: Note, fps: number, group?: BodyGroup) {
       if (state === 'released' || (state === 'idle' && !grade)) released = f32(released + step);
       grade = holdGrade(grade, head.fast, f32(f32(duration - released) / duration));
     }
-    return { time, grade, headGrade: head.grade, headTime: head.time, held };
+    const result: ReplayJudgement = { time, grade, headGrade: head.grade, headTime: head.time, held };
+    // The head can be displaying rings while the first body checks still
+    // return early for release grace. No material change occurs until then.
+    if (!n.mine && duration > 0 && open < close && bodyTime !== open) result.bodyTime = bodyTime;
+    return result;
   };
 }
 

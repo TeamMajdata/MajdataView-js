@@ -1,4 +1,5 @@
-import { drawHoldEffect, drawJudgement, heldAt } from './effects.js';
+import { holdBodyTime } from './holdMotion.js';
+import { drawHoldEffect, drawJudgement, hasHoldEffect, heldAt } from './effects.js';
 import { laneAngle, lanePoint } from './geometry.js';
 import { drawBreak, drawShine, exTint, NOTE_APPEAR_RATE, variant } from './noteStyle.js';
 import { firstSample } from './replay';
@@ -122,20 +123,10 @@ function holdPose(n, time, speed, elapsed, head, scaling, factor, fps) {
   return { center: (span.head + span.tail) / 2, radius: span.head, size, endVisible: span.endVisible };
 }
 
-function bodyStarted(n, time, fps) {
-  if (!fps) return time >= n.time + 6 / 60 && n.end > n.time + 18 / 60;
-  const target = f32(n.time), length = f32(n.end - n.time);
-  const head = f32(6 * f32(1 / 60)), tail = f32(12 * f32(1 / 60));
-  if (length <= f32(head + tail)) return false;
-  const from = f32(target + head), to = f32(f32(target + length) - tail);
-  const first = firstSample(from, fps, (at) => at >= from);
-  return first <= time && f32(first) <= to;
-}
-
-function drawHold(board, n, time, angle, scale, pose) {
+function drawHold(board, n, time, angle, scale, pose, entry) {
   const { center, size, endVisible } = pose;
   const held = heldAt(n, time);
-  const body = n.mine ? held : bodyStarted(n, time, gameFrameRate(board.chart));
+  const body = n.mine ? held : time >= (entry?.bodyTime ?? holdBodyTime(n, gameFrameRate(board.chart)));
   const base = 'hold' + variant(n);
   const state = held ? base + '_on' : 'hold_off';
   const key = body && board.skin.holdSlices[state] ? state : base;
@@ -165,7 +156,7 @@ function drawHold(board, n, time, angle, scale, pose) {
   }
   drawBody(key, false);
   if (n.ex) drawBody('hold_ex', true);
-  if (held) drawHoldEffect(board.effects, lanePoint(n.lane), time, n.judgement?.headGrade);
+  if (held && hasHoldEffect(entry, time)) drawHoldEffect(board.effects, lanePoint(n.lane), time, n.judgement?.headGrade);
 }
 
 /** Reconstruct the TapDrop / HoldDrop update at an absolute chart time. */
@@ -195,6 +186,6 @@ export function drawLaneNote(board, n, time, speed, entry) {
   const headStar = n.kind === 'star' || (n.slideHead && n.spinLength != null && n.spinPeriod != null);
   const star = headStar || n.star;
   if (growth > f32(0.3)) drawLines(board, n, time, speed, angle, radius, scaling, star);
-  if (pose) drawHold(board, n, time, angle, scale, pose);
+  if (pose) drawHold(board, n, time, angle, scale, pose, entry);
   else drawTap(board, n, time, speed, angle, radius, scale, star);
 }

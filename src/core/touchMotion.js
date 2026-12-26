@@ -1,14 +1,13 @@
+import { holdBodyTime } from './holdMotion.js';
 import { Container } from 'pixi.js';
-import { drawHoldEffect, drawJudgement, heldAt } from './effects.js';
+import { drawHoldEffect, drawJudgement, hasHoldEffect, heldAt } from './effects.js';
 import { clamp, sensorPoint } from './geometry.js';
 import { drawBreak, variant } from './noteStyle.js';
-import { firstSample, sensorId } from './replay';
+import { sensorId } from './replay';
 import { createSpriteMesh, setSpriteFrame } from './spriteMaterial.js';
 import { gameFrameRate, judgementTime, touchDuration, upperBound } from './timeline.js';
 
 const f32 = Math.fround;
-const headIgnore = f32(15 * f32(1 / 60));
-const tailIgnore = f32(12 * f32(1 / 60));
 
 // TouchDrop and TouchHoldDrop start with stationary translucent fans. Only the
 // fans fade in. The central point and multiple-touch borders start fully opaque.
@@ -96,26 +95,15 @@ export function buildTouchStacks(entries) {
 const changeTime = (change) => change.time;
 export function drawTouchBorders(board, slots, time) {
   const scale = board.settings.TouchScale ?? 1;
-  for (const [id, { point, start, headGrade }] of slots) {
+  for (const [id, { point, ripple }] of slots) {
     const states = board.touchStacks.get(id);
     if (states) {
       const state = states[upperBound(states, time, changeTime) - 1];
       if (state?.second) board.touchBorders.draw(state.second, point.x, point.y, 0, scale);
       if (state?.third) board.touchBorders.draw(state.third, point.x, point.y, 0, scale);
     }
-    if (start != null) drawHoldEffect(board.effects, point, time, headGrade);
+    if (ripple) drawHoldEffect(board.effects, point, time, ripple.judgement?.headGrade);
   }
-}
-
-// The body switches the fans to the default material and chooses the on/off
-// border at the first checked frame. A short hold never enters this phase.
-function bodyStarted(note, time, fps) {
-  if (!fps) return note.end > note.time + 27 / 60 && time >= note.time + 15 / 60;
-  const target = f32(note.time), length = f32(note.end - note.time);
-  if (length <= f32(headIgnore + tailIgnore)) return false;
-  const start = f32(target + headIgnore);
-  const first = firstSample(start, fps, (at) => at >= start);
-  return time >= first && f32(first) <= f32(f32(target + length) - tailIgnore);
 }
 
 export function drawTouch(board, note, time, slots, entry) {
@@ -135,20 +123,13 @@ export function drawTouch(board, note, time, slots, entry) {
     slot = { point: p };
     slots.set(id, slot);
   }
-  // One HoldEffectDisplayer per sensor. Later holds don't restart a running
-  // ripple. At high HS an early press can precede the appearance of the fans.
-  if (held) {
-    const start = note.judgement?.headTime ?? note.time;
-    if (slot.start == null || start <= slot.start) {
-      slot.start = start;
-      slot.headGrade = note.judgement?.headGrade;
-    }
-  }
+  // At high HS an early press can precede the appearance of the fans.
+  if (held && hasHoldEffect(entry, time)) slot.ripple = note;
   if (!pose) return;
   const fps = gameFrameRate(board.chart);
   // A mine skips BodyCheck. Only MineHeadCheck can change its fan material,
   // and autoplay can judge its head before that check ever runs.
-  const body = hold && (note.mine ? held : bodyStarted(note, time, fps));
+  const body = hold && (note.mine ? held : time >= (entry?.bodyTime ?? holdBodyTime(note, fps)));
   const scale = board.settings.TouchScale ?? 1;
   const radius = pose.radius * scale;
   const style = variant(note);

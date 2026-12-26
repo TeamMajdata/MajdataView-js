@@ -1,5 +1,6 @@
 import { createScoreAccumulator, replayAccuracy } from './replayScore';
 import { firstSample } from './replay';
+import { bindHoldEffects } from './holdMotion.js';
 
 export const channels = {
   answer: 'Answer',
@@ -240,6 +241,7 @@ export function displayIndex(notes, settings, fps, autoplay = false) {
     const to = time + EFFECT_DURATION;
     return { n, index, speed, from, to, registered, effectUntil: to, textUntil: to };
   });
+  bindHoldEffects(entries, fps);
   // Game keeps separate hit and text animators per lane, Touch and TouchHold sensor.
   // Replaying a miss replaces the text, but an earlier burst can keep expanding.
   const resets = [];
