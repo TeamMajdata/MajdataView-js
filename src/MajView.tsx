@@ -21,7 +21,7 @@ import MajViewAnalyzer from './MajViewAnalyzer';
 import { buildWaveform } from './core/visualizer.js';
 import MajViewVisualizer, { type SpectrumAnalysis, type VisualizerHandle } from './MajViewVisualizer';
 import { AURORA_DEFAULTS, downsample } from './core/spectrum.js';
-import { chartDuration, chartStart, scoreTimeline } from './core/timeline.js';
+import { chartDuration, chartStart, scoreTimeline, upperBound } from './core/timeline.js';
 import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX, ARROW_SEEK_SEC, ARROW_STEP_SEC, BRIGHT_DRAG_PX, KEY_FAST_RATE, LONG_PRESS_MS, SCRUB_SLOP_PX, TAP_SLOP_PX, VERTICAL_SLOP_PX, VOLUME_DRAG_PX, seekTarget } from './core/gestures.js';
 import { createPerf, perfForced } from './core/perf.js';
 import { loadChartText } from './core/chartCache';
@@ -303,7 +303,6 @@ function Player({
   const settingsRef = useRef(settings);
   // First 偏移（秒）：谱面整体平移，渲染时把媒体时间往回挪这么多
   const firstOffsetRef = useRef(settings.FirstOffset / 1000);
-  firstOffsetRef.current = settings.FirstOffset / 1000;
   const [settingsOpenState, setSettingsOpenState] = useState(false);
   /** 时间轴缩放：中线两侧各显示多少秒 */
   const [timelineZoom, setTimelineZoom] = useState(4);
@@ -436,8 +435,9 @@ function Player({
     const time = transport?.time ?? previewTimeRef.current;
     onTimeRef.current?.(time);
     if (perf) perf.markFrame();
-    if (transport?.playing && time >= transport.duration) {
-      transport.pause();
+    // move() 拖到末尾时已暂停音频，按钮和宿主仍要收到停止状态。
+    if (transport && time >= transport.duration) {
+      if (transport.playing) transport.pause();
       setPlaying(false);
     }
     const renderStart = perf ? performance.now() : 0;
@@ -825,8 +825,10 @@ function Player({
     else {
       const entry = scores[jump.value - 1];
       if (!entry) return;
-      // 落在判定之后，将谱面时间换回媒体时间
-      time = entry.time + firstOffsetRef.current + 0.001;
+      // 同帧判定一起显示。紧邻的另一帧可能仅隔 1 ms 或几个回放 tick。
+      const next = scores[upperBound(scores, entry.time, (e: { time: number }) => e.time)];
+      const delay = next ? Math.min(0.001, (next.time - entry.time) / 2) : 0.001;
+      time = entry.time + firstOffsetRef.current + delay;
     }
     handledJump.current = jump.key;
     previewTimeRef.current = time;
@@ -1073,10 +1075,12 @@ function Player({
     const previous = settingsRef.current;
     const next = { ...previous, ...patch };
     settingsRef.current = next;
+    // 暂停时只重画下面这一帧，不能等 React 更新后再取偏移。
+    firstOffsetRef.current = next.FirstOffset / 1000;
     setSettings(next);
     saveSettings(next, settingsKey);
     transportRef.current?.setSettings(next);
-    transportRef.current?.setFirstOffset(next.FirstOffset / 1000);
+    transportRef.current?.setFirstOffset(firstOffsetRef.current);
     const board = boardRef.current;
     const chart = chartRef.current;
     if (board && chart) {
@@ -1376,7 +1380,7 @@ function Player({
     if (gesture.mode === 'seek') {
       // 画面在拖动时就跟着手指走了，这里只要落定位置，并按原来的状态决定要不要接着播
       seek(gesture.target);
-      if (gesture.wasPlaying) void togglePlay();
+      if (gesture.wasPlaying && gesture.target < durationRef.current) void togglePlay();
       return;
     }
     if (cancelled) return;

@@ -239,6 +239,81 @@ it('jumps to the new play when the source and jump change together', async () =>
   expect(board.render.mock.lastCall![0]).toBeCloseTo(59 / 60 + 0.001);
 });
 
+it.each([undefined, 1000])('keeps a combo jump between distinct replay results at %s Hz', async (fps) => {
+  const data = [0, 0, fps ? 10_000 : 1].map((ticks, i) => ({
+    version: 1, inputId: 128 + i, state: 1, timestampTicks: 10_000_000 + ticks,
+  }));
+  const jump = (value: number) => act(async () => root.render(
+    <MajView {...props} chartText={'&first=1\n&inote_1=(120){4}1/2/3,'} replay={data}
+      replayFrameRate={fps} jump={{ kind: 'combo', value, key: value }} />,
+  ));
+  await jump(1);
+  const times = board.setChart.mock.lastCall![0].notes.map((n: { judgement: { time: number } }) => n.judgement.time);
+  const first = board.render.mock.lastCall![0];
+  expect(first).toBeGreaterThanOrEqual(times[1]);
+  expect(first).toBeLessThan(times[2]);
+  await jump(2);
+  expect(board.render).toHaveBeenLastCalledWith(first);
+  await jump(3);
+  expect(board.render).toHaveBeenLastCalledWith(times[2] + 0.001);
+});
+
+function setFirstOffset(ms: number) {
+  const label = Array.from(container.querySelectorAll('label')).find((item) => item.textContent === 'First 偏移')!;
+  const slider = label.control!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, String(ms));
+  slider.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+it('redraws the paused replay with the new First offset on every input', async () => {
+  await act(async () => root.render(
+    <MajView {...props} replay={replay} settingsOpen seekTo={{ key: 1, seconds: 1 }} />,
+  ));
+  for (const ms of [300, 500, -200, 0]) {
+    await act(async () => setFirstOffset(ms));
+    expect(board.render).toHaveBeenLastCalledWith(1 - ms / 1000);
+  }
+});
+
+function useLocalTrack(duration: number) {
+  vi.stubGlobal('AudioContext', class {
+    currentTime = 0;
+    state = 'running';
+    async resume() {}
+    close() {}
+    createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
+    createBufferSource() { return { playbackRate: {}, connect() {}, disconnect() {}, start() {}, stop() {} }; }
+  });
+  return vi.spyOn(Transport, 'load').mockImplementation(async (context, _url, chart, settings) =>
+    new Transport(context, { duration }, {}, chart, settings));
+}
+
+it.each(['seek', 'gesture'])('stops the player and host at the replay end on %s', async (mode) => {
+  const load = useLocalTrack(10);
+  const onPlayingChange = vi.fn();
+  const show = (seekTo?: MajViewProps['seekTo']) => act(async () => root.render(
+    <MajView {...props} judgeArea gestures replay={replay} onPlayingChange={onPlayingChange}
+      command={{ type: 'playPause', key: 1 }} seekTo={seekTo} />,
+  ));
+  try {
+    await show();
+    expect(onPlayingChange).toHaveBeenLastCalledWith(true);
+    if (mode === 'seek') await show({ key: 1, seconds: 10 });
+    else {
+      const scene = container.querySelector<HTMLElement>('.majview-scene')!;
+      scene.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+      for (const [event, x] of [['pointerdown', 0], ['pointermove', 100], ['pointerup', 100]] as const) {
+        await act(async () => scene.dispatchEvent(new PointerEvent(event, { bubbles: true, pointerId: 1, clientX: x })));
+      }
+    }
+    expect(onPlayingChange).toHaveBeenLastCalledWith(false);
+    expect(board.render).toHaveBeenLastCalledWith(10);
+    expect(container.querySelector('button[aria-label="播放"]')).toBeTruthy();
+  } finally {
+    load.mockRestore();
+  }
+});
+
 it('resamples autoplay in place without changing IO timing or enabling replay feedback', async () => {
   const show = (autoplayFrameRate: number, data?: typeof replay) => act(async () => root.render(
     <MajView {...props} chartText={'&first=1.007\n&inote_1=(120){4}1,'}
