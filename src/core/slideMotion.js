@@ -97,6 +97,17 @@ function rotationDelta(a, b) {
   return Math.sign(u - v) * (dot < 0 ? -Math.PI : Math.PI);
 }
 
+// Unity SlerpUnclamped normalizes a linear quaternion blend for nearby
+// poses (dot > 0.95). For Z-only rotations the quaternion is a half-angle
+// unit vector, so atan2 gives the interpolated direction without a 3D mesh.
+function interpolateRotation(a, b, t) {
+  if (!t || a === b) return a;
+  const delta = rotationDelta(a, b);
+  const dot = Math.cos(delta / 2);
+  if (dot <= 0.95) return a + delta * t;
+  return a + 2 * Math.atan2(t * Math.sin(delta / 2), 1 - t + t * dot);
+}
+
 // SingleSlideBase moves by pose index, including the two endpoints and every
 // joint. The angular interpolation takes the shorter arc, as Quaternion.Slerp does.
 export function guidePose(path, progress, branch = 0) {
@@ -112,7 +123,7 @@ export function guidePose(path, progress, branch = 0) {
   return {
     x: a.x + (b.x - a.x) * t,
     y: a.y + (b.y - a.y) * t,
-    angle: a.angle + t * rotationDelta(a.angle, b.angle) - Math.PI / 10,
+    angle: interpolateRotation(a.angle, b.angle, t) - Math.PI / 10,
   };
 }
 

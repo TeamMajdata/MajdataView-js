@@ -102,6 +102,19 @@ describe('SlideBase and SingleSlideBase', () => {
     expect(Math.cos(middle.angle + Math.PI / 10)).toBeCloseTo(1, 3);
   });
 
+  it('uses Unity’s normalized blend for small turns and Slerp below the 0.95 dot threshold', () => {
+    for (const [degrees, expected] of [[10, 2.49880934], [36.3, 9.017726], [36.4, 9.1]]) {
+      const stars = [0, degrees].map((a) => ({ x: 0, y: 0, angle: -a * Math.PI / 180 }));
+      const z = -(guidePose({ stars }, 0.25).angle + Math.PI / 10) * 180 / Math.PI;
+      expect(z).toBeCloseTo(expected, 5);
+    }
+    // ExtendSlideDrop reference pose near a transfer into the rim, frame 505 at 240 Hz.
+    const [guide] = draw(slide('1CA2Q9K4[2:1]'), 505 / 240).stars;
+    expect(guide[1]).toBeCloseTo(467.91558, 3);
+    expect(guide[2]).toBeCloseTo(-105.06655, 3);
+    expect(Math.abs(guide[3] - -2.24499979)).toBeLessThan(0.000002);
+  });
+
   it('follows Unity Slerp at exact half-turns, including every same-lane V', () => {
     // Unity 6000.3.17f1 Quaternion.SlerpUnclamped(Euler(a+18), Euler(b+18), .5).
     // Sign is inverted in View because its Y axis points downwards.
