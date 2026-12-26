@@ -17,6 +17,15 @@ export const channels = {
 const FRAME = 1 / 60;
 
 const CLOCK_COUNT = 4;
+const judgementTime = (n) => n.judgement?.time ?? n.end;
+const hit = (grade = 7) => grade > 0 && grade < 14;
+
+// Leave room for the longest Break and Hanabi clips, even on a late replay judgement.
+const EFFECT_DURATION = 48 / 60;
+export function chartDuration(chart) {
+  return chart.notes.reduce((end, n) =>
+    Math.max(end, Math.max(n.end, judgementTime(n)) + (n.firework ? 1.4 : EFFECT_DURATION)), 0);
+}
 
 // 和 Play 的 AnswerSoundSchedule 一样：谱面开头按第一个 BPM 响四下 clock。
 // 前四拍内就有 note 时，四下放在 0 之前（-4 拍到 -1 拍），否则从 0 开始。
@@ -157,17 +166,38 @@ export function displayIndex(notes, settings) {
       ? touchDuration((settings.TouchSpeed / 10) * Math.abs(n.speed))
       // 从 destScale = 0 的位置（中心以内 1/NoteAppearRate − 1.225 个单位）走到判定线
       : (4.8 + 1 / 0.265 - 1.225) / absSpeed;
-    return { n, speed, from: n.time - lead, to: n.end + 0.76 };
+    const time = judgementTime(n);
+    const from = Math.min(n.time - lead, n.judgement?.headTime ?? time, time);
+    const to = time + EFFECT_DURATION;
+    return { n, speed, from, to, effectUntil: to, textUntil: to };
   });
-  // The Unity scene restarts one tap and judge animator per lane. A mine
-  // doesn't take over either animator, and touches have independent hit effects.
-  const nextHit = [];
-  for (const e of [...entries].sort((a, b) => a.n.end - b.n.end).reverse()) {
-    const n = e.n;
-    if (n.mine || !['tap', 'star', 'hold'].includes(n.kind)) continue;
-    e.to = Math.min(e.to, nextHit[n.lane] ?? Infinity);
-    nextHit[n.lane] = n.end;
+  // Game keeps separate hit and text animators per lane, Touch and TouchHold sensor.
+  // Replaying a miss replaces the text, but an earlier burst can keep expanding.
+  const resets = [];
+  for (const entry of entries) {
+    const { n } = entry;
+    if (n.kind === 'slide') continue;
+    const slot = n.kind.startsWith('touch')
+      ? n.kind + n.area + (n.area === 'C' ? '' : n.lane)
+      : n.lane;
+    if (n.kind === 'hold' && !n.mine && hit(n.judgement?.headGrade)) {
+      resets.push({ time: n.judgement?.headTime ?? n.time, slot });
+    }
+    resets.push({ time: judgementTime(n), slot, entry });
   }
+  const effects = new Map(), texts = new Map();
+  for (const { time, slot, entry } of resets.sort((a, b) => a.time - b.time)) {
+    if (entry) {
+      const previous = texts.get(slot);
+      if (previous) previous.textUntil = Math.min(previous.textUntil, time);
+      texts.set(slot, entry);
+      if (entry.n.mine || !hit(entry.n.judgement?.grade)) continue;
+    }
+    const previous = effects.get(slot);
+    if (previous) previous.effectUntil = Math.min(previous.effectUntil, time);
+    effects.set(slot, entry);
+  }
+  for (const e of entries) e.to = Math.max(e.effectUntil, e.textUntil);
   entries.sort((a, b) => a.from - b.from);
   let latest = -Infinity;
   for (const entry of entries) entry.latest = latest = Math.max(latest, entry.to);
@@ -176,12 +206,10 @@ export function displayIndex(notes, settings) {
 
 // All firework notes trigger the same scene object, including simultaneous hits.
 export function hanabiTimeline(notes) {
-  return notes.filter((n) => n.firework && (n.kind === 'touch' || n.kind === 'touchHold'))
-    .map((n) => ({ time: n.end + (n.kind === 'touch' ? 0.05 : 0), area: n.area, lane: n.lane }))
+  return notes.filter((n) => n.firework && hit(n.judgement?.grade) && (n.kind === 'touch' || n.kind === 'touchHold'))
+    .map((n) => ({ time: judgementTime(n), area: n.area, lane: n.lane }))
     .sort((a, b) => a.time - b.time);
 }
-
-const judgementTime = (n) => n.judgement?.time ?? n.end;
 
 // Each entry stores a prefix count, so backwards seeks cost only a binary search.
 export function scoreTimeline(notes) {

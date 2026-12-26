@@ -275,8 +275,8 @@ export class Board {
         const n = e.n;
         if (n.kind === 'slide') {
           if (!classic) this.slide(n, time, e.speed);
-        } else if (n.kind.startsWith('touch')) this.touch(n, time, slots);
-        else this.laneNote(n, time, e.speed);
+        } else if (n.kind.startsWith('touch')) this.touch(n, time, slots, e);
+        else this.laneNote(n, time, e.speed, e);
       }
       if (classic) for (const e of visible) if (e.n.kind === 'slide') this.slide(e.n, time, e.speed);
       const count = upperBound(this.scores, time, (entry) => entry.time);
@@ -608,7 +608,7 @@ export class Board {
     }
   }
   drawHanabi(time) {
-    const i = this.chart ? lowerBound(this.fires, time, (e) => e.time) - 1 : -1;
+    const i = this.chart ? upperBound(this.fires, time, (e) => e.time) - 1 : -1;
     const event = this.fires?.[i];
     const frame = event && animations.fire[Math.floor((time - event.time) * animations.fps)];
     this.rays.visible = false;

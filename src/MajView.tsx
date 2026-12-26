@@ -21,7 +21,7 @@ import MajViewAnalyzer from './MajViewAnalyzer';
 import { buildWaveform } from './core/visualizer.js';
 import MajViewVisualizer, { type SpectrumAnalysis, type VisualizerHandle } from './MajViewVisualizer';
 import { AURORA_DEFAULTS, downsample } from './core/spectrum.js';
-import { chartStart, scoreTimeline } from './core/timeline.js';
+import { chartDuration, chartStart, scoreTimeline } from './core/timeline.js';
 import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX, ARROW_SEEK_SEC, ARROW_STEP_SEC, BRIGHT_DRAG_PX, KEY_FAST_RATE, LONG_PRESS_MS, SCRUB_SLOP_PX, TAP_SLOP_PX, VERTICAL_SLOP_PX, VOLUME_DRAG_PX, seekTarget } from './core/gestures.js';
 import { createPerf, perfForced } from './core/perf.js';
 import { loadChartText } from './core/chartCache';
@@ -90,11 +90,6 @@ const CAN_FULLSCREEN = typeof document !== 'undefined' && document.fullscreenEna
 function formatClock(seconds: number) {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
-/** 还没下载音乐时，用谱面最后一个音符结束的时间当总长 */
-function chartDuration(chart: Chart) {
-  return chart.notes.reduce((end: number, n: { end: number; firework?: boolean }) => Math.max(end, n.end + (n.firework ? 1.4 : 0.76)), 0);
 }
 
 /**

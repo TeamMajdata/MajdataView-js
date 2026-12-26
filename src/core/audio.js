@@ -1,5 +1,5 @@
 import { channelGains } from './settings';
-import { channels, chartStart, lowerBound, sameEvents, soundEvents } from './timeline.js';
+import { channels, chartDuration, chartStart, lowerBound, sameEvents, soundEvents } from './timeline.js';
 
 // 解码好的音频按 AudioContext 缓存：切换难度时音乐和音效不用重新下载、解码
 const decoded = new WeakMap();
@@ -67,10 +67,7 @@ export class Transport {
     this.song = song;
     this.samples = samples;
     this.events = soundEvents(chart);
-    this.duration = chart.notes.reduce(
-      (end, n) => Math.max(end, n.end + (n.firework ? 1.4 : 0.76)),
-      song.duration,
-    );
+    this.duration = Math.max(chartDuration(chart), song.duration);
     // 开头的 clock 可能在 0 之前，这时从第一下 clock 开始，音乐延后到 0 才响
     this.begin = chartStart(chart);
     this.offset = this.begin;
@@ -182,10 +179,7 @@ export class Transport {
    */
   setChart(chart) {
     const events = soundEvents(chart);
-    const duration = chart.notes.reduce(
-      (end, n) => Math.max(end, n.end + (n.firework ? 1.4 : 0.76)),
-      this.song.duration,
-    );
+    const duration = Math.max(chartDuration(chart), this.song.duration);
     const begin = chartStart(chart);
     if (begin === this.begin && duration === this.duration && sameEvents(events, this.events)) return;
     const at = this.time;

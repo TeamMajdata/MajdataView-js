@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chartStart, displayIndex, holdSpan, sameEvents, soundEvents } from '../../src/core/timeline.js';
+import { chartDuration, chartStart, displayIndex, hanabiTimeline, holdSpan, sameEvents, soundEvents } from '../../src/core/timeline.js';
 
 type Note = { kind: string; time: number; end: number; travel?: number; mine?: boolean; brk?: boolean; ex?: boolean; firework?: boolean };
 const tap = (time: number, extra: Partial<Note> = {}): Note => ({ kind: 'tap', time, end: time, ...extra });
@@ -142,5 +142,44 @@ describe('sameEvents', () => {
 
   it('notices a different event list', () => {
     expect(sameEvents(soundEvents(chart(0)), soundEvents({ notes: [{ kind: 'tap', time: 0, end: 0 }] }))).toBe(false);
+  });
+});
+describe('Game effect lifetimes', () => {
+  const settings = { NoteSpeed: 75, TouchSpeed: 75 };
+  const note = { kind: 'tap', time: 1, end: 1, lane: 1, speed: 1 };
+
+  it('restarts the lane text on a miss while the previous hit continues until a hold head', () => {
+    const entries = displayIndex([
+      note,
+      { ...note, time: 1.05, end: 1.05, judgement: { grade: 0, time: 1.2 } },
+      { ...note, kind: 'hold', time: 1.3, end: 2, judgement: { grade: 7, time: 2, headGrade: 7, headTime: 1.29 } },
+    ], settings);
+    expect(entries[0]).toMatchObject({ textUntil: 1.2, effectUntil: 1.29, to: 1.29 });
+    expect(entries[1].textUntil).toBe(2);
+    expect(entries[2].to).toBe(2.8);
+  });
+
+  it('keeps Touch, TouchHold and lane effects independent and shares one centre slot', () => {
+    const touch = { ...note, kind: 'touch', area: 'C' };
+    const entries = displayIndex([
+      note, touch,
+      { ...touch, kind: 'touchHold', end: 1.1 },
+      { ...touch, time: 1.2, end: 1.2, lane: 2 },
+    ], settings);
+    expect(entries.find((e) => e.n === touch)?.effectUntil).toBe(1.2);
+    expect(entries.find((e) => e.n === note)?.effectUntil).toBe(1.8);
+    expect(entries.find((e) => e.n.kind === 'touchHold')?.textUntil).toBeCloseTo(1.9);
+  });
+
+  it('uses actual judgement times for early visibility, late fireworks and the end of playback', () => {
+    const touch = { ...note, kind: 'touch', area: 'B', firework: true };
+    const notes = [
+      touch, { ...touch, judgement: { grade: 14, time: 1.1 } },
+      { ...touch, judgement: { grade: 3, time: 1.22 } },
+    ];
+    expect(hanabiTimeline(notes).map((e) => e.time)).toEqual([1, 1.22]);
+    expect(chartDuration({ notes })).toBeCloseTo(2.62);
+    const [early] = displayIndex([{ ...note, speed: 100, judgement: { time: 0.9, grade: 12 } }], settings);
+    expect(early.from).toBe(0.9);
   });
 });
