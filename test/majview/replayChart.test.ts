@@ -47,3 +47,10 @@ it('handles a deleted chart, missing media and an aborted lookup', async () => {
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   expect(request).toHaveBeenCalledTimes(5);
 });
+
+it('reports a missing reverse proxy without exposing the host HTML as a JSON error', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>Preview</html>', {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  })));
+  await expect(resolveReplayChart(id)).rejects.toThrow('反向代理');
+});

@@ -1,4 +1,4 @@
-import { replayApiRoot, ReplayRequestError } from './core/replay';
+import { readReplayJson, replayApiRoot, ReplayRequestError } from './core/replay';
 import { defaultCover } from './skin';
 import type { MajViewProps } from './MajView';
 
@@ -23,7 +23,7 @@ export async function resolveReplayChart(
   const base = replayApiRoot(playRecordId, apiBase);
   const result = await fetch(`${base}/maiscore/by-id/${playRecordId}`, { signal });
   if (!result.ok) throw new ReplayRequestError(result.status);
-  const score = await result.json();
+  const score = await readReplayJson(result);
   signal?.throwIfAborted();
   if (typeof score?.playRecordId !== 'string' || score.playRecordId.toLowerCase() !== playRecordId.toLowerCase()) {
     throw Error('请从最佳成绩的 modifications 中选择一次游玩的 playRecordId');
@@ -32,10 +32,11 @@ export async function resolveReplayChart(
 
   const response = await fetch(`${base}/maichart/${encodeURIComponent(score.chartId)}/info`, { signal });
   if (!response.ok) throw Error(`回放谱面加载失败 (${response.status})`);
-  const { metadata, resources, levelHashes } = await response.json();
+  const { metadata, resources, levelHashes } = await readReplayJson(response);
   signal?.throwIfAborted();
   const level = Array.isArray(levelHashes) ? levelHashes.indexOf(score.levelHash) : -1;
   if (level < 0) throw Error('当前谱面没有与本次游玩匹配的难度');
+  if (typeof metadata?.title !== 'string') throw Error('回放缺少谱面信息');
   if (!resources?.maidata?.url || !resources.track?.url) throw Error('回放缺少谱面或音频文件');
   return {
     playRecordId,

@@ -143,6 +143,19 @@ export function replayApiRoot(playRecordId: string, apiBase = '/api') {
   return apiBase.replace(/\/+$/, '');
 }
 
+/** A missing API proxy can return the host's HTML entry page with status 200. */
+export async function readReplayJson(response: Response) {
+  if (response.headers.get('Content-Type')?.toLowerCase().includes('text/html')) {
+    throw Error('回放接口返回了网页，请检查 API 地址或反向代理设置');
+  }
+  try {
+    return await response.json();
+  } catch (cause) {
+    if (cause instanceof SyntaxError) throw Error('回放接口返回了无效的 JSON');
+    throw cause;
+  }
+}
+
 /** GET /api/maiscore/{scoreId}/record expects one play, never an aggregate best score. */
 export async function loadReplay(source: string | ReplayRequest, signal?: AbortSignal): Promise<ReplayEvent[]> {
   let url: string;
@@ -154,7 +167,7 @@ export async function loadReplay(source: string | ReplayRequest, signal?: AbortS
   const response = await fetch(url, { signal });
   if (!response.ok) throw new ReplayRequestError(response.status);
   const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
-  const data = type === 'application/octet-stream' ? await response.arrayBuffer() : await response.json();
+  const data = type === 'application/octet-stream' ? await response.arrayBuffer() : await readReplayJson(response);
   signal?.throwIfAborted();
   if (typeof source !== 'string' && (typeof data?.playRecordId !== 'string'
     || data.playRecordId.toLowerCase() !== source.playRecordId.toLowerCase())) {
