@@ -73,6 +73,26 @@ it('keeps the board and last good chart during editor changes and host re-render
   expect(create).toHaveBeenCalledOnce();
 });
 
+it.each([false, true])('keeps the previous chart during invalid timing edits (replay %s)', async (recording) => {
+  const onTextError = vi.fn(), onReplayError = vi.fn();
+  const show = (notes: string) => act(async () => root.render(
+    <MajView {...props} chartText={'&inote_1=' + notes} replay={recording ? replay : undefined}
+      onTextError={onTextError} onReplayError={onReplayError} />,
+  ));
+  await show('(120){4}1,');
+  const first = board.setChart.mock.lastCall![0];
+  for (const bad of ['(120){4}1h[0:1],', '(120){4}1-5[0:1],', '(0){4}1,2,']) {
+    await show(bad);
+    expect(onTextError).toHaveBeenLastCalledWith(expect.stringContaining('音符时间'));
+    expect(board.setChart.mock.lastCall![0]).toBe(first);
+    expect(onReplayError).not.toHaveBeenCalled();
+  }
+  await show('(120){4}1h[4:1],');
+  expect(onTextError).toHaveBeenLastCalledWith(null);
+  expect(board.setChart.mock.lastCall![0].notes[0].kind).toBe('hold');
+  expect(create).toHaveBeenCalledOnce();
+});
+
 it('downloads the video again after an error, and gives up if it fails right away', async () => {
   const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   await act(async () => root.render(<MajView {...props} videoUrl="video.mp4" preloadVideo />));

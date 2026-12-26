@@ -104,7 +104,14 @@ const EMPTY_CHART: Chart = { notes: [], warnings: [], firstBpm: 120, last: 0, co
 function compileForView(text: string, level: number, allowEmpty: boolean): Chart {
   const fields = readMaidata(text) as Record<string, string>;
   if (allowEmpty && !(fields[`inote_${level + 1}`] ?? '').trim()) return EMPTY_CHART;
-  return compileChart(fields, level);
+  const chart = compileChart(fields, level);
+  // The lenient parser can temporarily produce Infinity while the user is
+  // entering a BPM or a duration. Reject it before either sampler takes over.
+  for (const n of chart.notes) {
+    if (!Number.isFinite(n.time) || !Number.isFinite(n.end) || (n.kind === 'slide' && !Number.isFinite(n.travel)))
+      throw Error('音符时间无效，请检查 BPM 和音符时值');
+  }
+  return chart;
 }
 
 export interface ChartMark {
@@ -746,16 +753,15 @@ function Player({
     }
     if (!current) return;
     let compiled = current;
-    if (textChanged) {
-      try {
-        compiled = compileForView(chartText, level, allowEmptyChart);
-        setTextError(null);
-      } catch (err) {
-        // 画面保留上一版，但要让用户知道现在这份文本编译不过
-        logger.current.error?.('majview', '谱面编译失败，保留上一版', err, { length: chartText.length, level });
-        setTextError((err as Error).message);
-        return;
-      }
+    try {
+      if (textChanged) compiled = compileForView(chartText, level, allowEmptyChart);
+      if (!current.replay) compiled = withAutoplay(compiled, autoplayFrameRate);
+      if (textChanged) setTextError(null);
+    } catch (err) {
+      // 只有谱面和自动判定都准备好后，才替换编辑器中正在播放的版本。
+      logger.current.error?.('majview', '谱面编译失败，保留上一版', err, { length: chartText?.length, level });
+      setTextError((err as Error).message);
+      return;
     }
     if (current.replay) {
       // Resample the same physical IO at the current media time, without a second download.
@@ -766,7 +772,7 @@ function Player({
         failReplay(cause);
         return;
       }
-    } else compiled = withAutoplay(compiled, autoplayFrameRate);
+    }
     chartRef.current = compiled;
     beginRef.current = chartStart(compiled);
     setBegin(beginRef.current);
