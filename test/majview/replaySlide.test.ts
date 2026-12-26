@@ -154,7 +154,12 @@ describe('Game slide replay', () => {
     ]);
     const framed = judgeSlide(note, indexReplay([...route, down(21, 2.33713)], 120));
     expect(framed).toMatchObject({ grade: 7, time: 303 / 120 });
-    expect(framed.slideProgress?.at(-1)).toEqual({ time: 281 / 120, hidden: 11 });
+    // A sampled WiFi keeps its two end arrows on the last touch frame.
+    // Without a frame clock both updates share the event timestamp above.
+    expect(framed.slideProgress?.at(-1)).toEqual({ time: 282 / 120, hidden: 11 });
+    const sampled = { ...note, judgement: framed };
+    expect(hiddenArrows(sampled, 281 / 120, 0)).toBe(9);
+    expect(hiddenArrows(sampled, 282 / 120, 0)).toBe(11);
     expect(judgeSlide(note, indexReplay(route, 120))).toMatchObject({ grade: 1, time: 373 / 120 });
   });
 

@@ -247,6 +247,8 @@ describe('early touches on the last fade update', () => {
     expect(keys(174)).toHaveLength(9);
     expect(keys(175)).toHaveLength(11);
     expect(keys(190)).toEqual([10, 9, 8, 7, 6, 5, 4, 1, 0].map((index) => 'wifi_' + index));
+    expect(keys(252)).toEqual(['wifi_10', 'wifi_9', 'wifi_1', 'wifi_0']);
+    expect(keys(253)).toEqual(['wifi_1', 'wifi_0']);
     expect(keys(273)).toEqual(['wifi_1', 'wifi_0']);
     expect(keys(274)).toEqual([]);
   });

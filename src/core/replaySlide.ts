@@ -58,8 +58,9 @@ function advance(queue: Queue, held: Uint8Array, framed: boolean): number | unde
 
 const remaining = (queue: Queue) => queue.areas.length - queue.index;
 
-// WifiDrop.GetIndex uses the least advanced branch. Once the middle is done
-// and the two sides only need the end zones, it hides two more arrows.
+// WifiDrop.GetIndex tests IsEmpty() on the outer array, which always has
+// three entries. Even when all branches finish, it hides only nine bars
+// until the next SlideCheck clears the last two.
 function wifiProgress(queues: Queue[]) {
   const slowest = queues.reduce((a, b) => remaining(a) >= remaining(b) ? a : b);
   if (!remaining(queues[1]) && remaining(slowest) <= 1) return 9;
@@ -305,14 +306,13 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
     }
     if (progress !== undefined) {
       if (!note.mine) slideStart ??= time;
+      hide(time, wifi ? wifiProgress(queues) : progress);
       if (queues.every((queue) => !remaining(queue))) {
         // OnPreUpdate sees completion before it tests timeout, but only on
         // the frame following the last OnUpdate sensor check.
-        hide(time, wifi ? bars.length : progress);
         hide(nextFrame, bars.length);
         return { ...finishSlide(note, nextFrame, timing, fps), slideStart, slideProgress };
       }
-      hide(time, wifi ? wifiProgress(queues) : progress);
     }
     // Skip all intervening frames. A queue change can expose an already
     // held sensor on the next frame without another input event.
