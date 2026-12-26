@@ -45,6 +45,12 @@ export interface ReplayJudgement {
   slideProgress?: { time: number; hidden: number }[];
 }
 
+// Game compares single-precision deltas in milliseconds. Keep chart and
+// display times as doubles, rounding only where the C# judgement code does.
+export const gameMilliseconds = (seconds: number) => Math.fround(Math.fround(seconds) * 1000);
+const frameMs = gameMilliseconds(1 / 60);
+export const frameWindow = (frames: number) => Math.fround(frames * frameMs);
+
 const RECORD_SIZE = 6;
 const MAX_RECORDS = Math.floor(1024 * 1024 / RECORD_SIZE);
 const sensorBase: Record<string, number> = { A: 0, B: 8, C: 16, D: 17, E: 25 };

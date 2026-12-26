@@ -18,9 +18,9 @@ describe('Game head judgment on IORecorder timestamps', () => {
   it('matches every inclusive tap band in both directions and times out past nine frames', () => {
     for (const direction of [-1, 1]) {
       for (const frames of [1, 2, 3, 4, 5, 6, 9]) {
-        const time = 1 + direction * frames / 60;
+        const time = direction * frames / 60;
         const grade = 7 - direction * Math.min(frames - 1, 6);
-        expect(play([tap()], down(128, time))).toEqual([{ time, grade }]);
+        expect(play([tap(1, 0)], down(128, time))).toEqual([{ time, grade }]);
       }
       expect(play([tap()], down(0, 1 + 0.151 * direction))).toEqual([{ time: 1.15, grade: 0 }]);
     }
@@ -28,10 +28,18 @@ describe('Game head judgment on IORecorder timestamps', () => {
 
   it('uses the larger asymmetric touch window and merges the centre', () => {
     for (const [frames, grade] of [[-9, 7], [9, 7], [10.5, 6], [12, 5], [13, 4], [14, 3], [15, 2], [18, 1]]) {
-      const time = 1 + frames / 60;
-      expect(play([touch()], down(16, time))).toEqual([{ time, grade }]);
+      const time = frames / 60;
+      expect(play([touch('C', 8, 0)], down(16, time))).toEqual([{ time, grade }]);
     }
     expect(play([touch()], down(16, 0.849), up(16, 0.85), down(16, 1.301))).toEqual([{ time: 1.3, grade: 0 }]);
+  });
+
+  it('rounds the two clock samples before comparing the Game millisecond thresholds', () => {
+    // Reference outputs from NoteDrop.Judge and TouchDrop.Judge on the same physical edges.
+    expect(play([tap()], down(128, 0.95))[0].grade).toBe(10);
+    expect(play([tap()], down(128, 1.1))[0].grade).toBe(1);
+    expect(play([touch()], down(16, 1.2))[0].grade).toBe(4);
+    expect(play([tap(1, 5)], down(128, 5.15))[0].grade).toBe(0);
   });
 
   it('uses chart seconds for negative star heads, upgrades EX only on a hit and skips the path', () => {
@@ -39,7 +47,7 @@ describe('Game head judgment on IORecorder timestamps', () => {
     const [star, path, ex, missed] = notes;
     const results = judgeNotes(notes, indexReplay([down(0, -0.3), down(129, 0.38)]));
     expect(results.size).toBe(3);
-    expect(results.get(star)).toEqual({ time: -0.3, grade: 9 });
+    expect(results.get(star)).toEqual({ time: -0.3, grade: 10 });
     expect(results.has(path)).toBe(false);
     expect(results.get(ex)).toEqual({ time: 0.38, grade: 7 });
     expect(results.get(missed)).toEqual({ time: 0.9, grade: 0 });
@@ -55,7 +63,7 @@ describe('Game head judgment on IORecorder timestamps', () => {
   it('respects lane FIFO and release / re-press pairs within one millisecond', () => {
     const notes = [tap(1, 1.1), tap(), tap(1, 1.2)];
     const [second, first, third] = play(notes, down(0, 1.1), up(0, 1.1), down(0, 1.1));
-    expect(first).toEqual({ time: 1.1, grade: 2 });
+    expect(first).toEqual({ time: 1.1, grade: 1 });
     expect(second).toEqual({ time: 1.1, grade: 7 });
     expect(third.grade).toBe(0);
     expect(play([tap(), tap(1, 1.2)], down(0, 1.2)).map((j) => j.grade)).toEqual([0, 7]);
@@ -82,7 +90,7 @@ describe('Game touch groups', () => {
     const presses = [down(7), down(17, 1.1)];
     expect(play(notes, ...presses).map((j) => j.grade)).toEqual([7, 7, 0, 0, 0]);
     const judged = play(notes, ...presses, down(25, 1.2));
-    expect(judged.map((j) => j.grade)).toEqual([7, 7, 5, 5, 0]);
+    expect(judged.map((j) => j.grade)).toEqual([7, 7, 4, 4, 0]);
     expect(judged[3].time).toBe(1.2);
   });
 

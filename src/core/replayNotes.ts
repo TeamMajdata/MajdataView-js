@@ -1,4 +1,4 @@
-import { sensorId, type ReplayInputs, type ReplayJudgement, type ReplayPress } from './replay';
+import { frameWindow, gameMilliseconds, sensorId, type ReplayInputs, type ReplayJudgement, type ReplayPress } from './replay';
 import { lowerBound } from './timeline.js';
 
 type Note = {
@@ -62,22 +62,24 @@ function touchGroups(notes: readonly Note[]) {
 }
 
 // NoteDrop / TouchDrop. Windows include both endpoints. Touch has no Fast grades.
-const TAP_BANDS = [1, 2, 3, 4, 5, 6];
-const TOUCH_BANDS = [9, 10.5, 12, 13, 14, 15];
-const early = (n: Note) => n.time - (n.mine && !touch(n) ? 3 : 9) * FRAME;
+const f32 = Math.fround;
+const TAP_BANDS = [1, 2, 3, 4, 5, 6].map(frameWindow);
+const TOUCH_BANDS = [9, 10.5, 12, 13, 14, 15].map(frameWindow);
+const [MINE_WINDOW, TAP_WINDOW, TOUCH_WINDOW] = [3, 9, 18].map((frames) => f32(frameWindow(frames) / 1000));
+
 function deadline(n: Note) {
   if (n.mine) return touch(n) ? n.time : n.time + 3 * FRAME;
   return n.time + (touch(n) ? 18 : 9) * FRAME;
 }
 
-function headGrade(n: Note, time: number) {
-  const frames = Math.abs(time - n.time) / FRAME;
+function headGrade(n: Note, diff: number) {
+  const error = Math.abs(gameMilliseconds(diff));
   const bands = touch(n) ? TOUCH_BANDS : TAP_BANDS;
   let rank = 0;
   if (touch(n) || !n.ex) {
-    while (rank < bands.length && frames > bands[rank] + EPS) rank++;
+    while (rank < bands.length && error > bands[rank]) rank++;
   }
-  const grade = 7 + (time < n.time ? rank : -rank);
+  const grade = 7 + (diff < 0 ? rank : -rank);
   return n.mine ? (grade >= 7 ? 14 : 0) : grade;
 }
 
@@ -98,13 +100,18 @@ function judgeHeads(notes: readonly Note[], inputs: ReplayInputs) {
   function consume(queue: Note[], time: number) {
     while (queue.length) {
       const n = queue.at(-1)!;
-      if (hits.has(n) || time > deadline(n) + EPS) {
+      // TooLateCheck compares a delta, JudgableRange compares absolute
+      // endpoints. These round differently at exactly 150 or 300 ms.
+      const at = f32(time), target = f32(n.time), diff = f32(at - target);
+      const early = n.mine && !touch(n) ? MINE_WINDOW : TAP_WINDOW;
+      const late = n.mine ? (touch(n) ? 0 : MINE_WINDOW) : (touch(n) ? TOUCH_WINDOW : TAP_WINDOW);
+      if (hits.has(n) || at > f32(target + late) || (!n.mine && diff > late)) {
         queue.pop();
         continue;
       }
-      if (time < early(n) - EPS) return false;
+      if (at < f32(target - early) || (touch(n) && gameMilliseconds(diff) < -TOUCH_BANDS[0])) return false;
       queue.pop();
-      const grade = headGrade(n, time);
+      const grade = headGrade(n, diff);
       hits.set(n, { time, grade });
       const group = groups.get(n);
       if (group && ++group.hits > group.members.length / 2) {

@@ -1,4 +1,4 @@
-import type { ReplayEvent, ReplayInputs, ReplayJudgement } from './replay';
+import { frameWindow, gameMilliseconds, type ReplayEvent, type ReplayInputs, type ReplayJudgement } from './replay';
 import { autoHiddenArrows } from './slideMotion.js';
 import { lowerBound } from './timeline.js';
 
@@ -69,17 +69,15 @@ const eventTime = (event: ReplayEvent) => event.time;
 // Keep Game's float comparisons on grade and tail boundaries. At exactly
 // 350 or 600 ms, rounding only the final difference can change the result.
 const f32 = Math.fround;
-const milliseconds = (seconds: number) => f32(f32(seconds) * 1000);
-const frameMs = milliseconds(1 / 60);
-const [perfect, maxExtra, great1, great2, great3, good] = [14, 22, 21, 25, 29, 36].map((n) => f32(n * frameMs));
+const [perfect, maxExtra, great1, great2, great3, good] = [14, 22, 21, 25, 29, 36].map(frameWindow);
 
 function finishSlide(note: SlideNote, time: number, wait: number) {
   const length = f32(note.end - note.travel);
   const ratio = f32(note.slidePath.slideConst);
   const target = f32(f32(note.travel) + f32(length * f32(1 - ratio)));
-  const diff = milliseconds(f32(time) - target);
+  const diff = gameMilliseconds(f32(time) - target);
   const error = Math.abs(diff);
-  const extra = Math.min(milliseconds(length * ratio) / 4, maxExtra);
+  const extra = Math.min(gameMilliseconds(length * ratio) / 4, maxExtra);
   // Game's default Modern judgement folds Perfect 2/3 into Perfect.
   let grade = 7;
   if (note.mine) grade = 14;
