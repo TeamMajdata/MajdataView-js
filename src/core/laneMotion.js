@@ -4,7 +4,7 @@ import { laneAngle, lanePoint } from './geometry.js';
 import { drawBreak, drawShine, exTint, NOTE_APPEAR_RATE, variant } from './noteStyle.js';
 import { firstSample, gameNoteTime } from './replay';
 import { starSpin } from './slideMotion.js';
-import { gameFrameRate, holdSpan } from './timeline.js';
+import { gameFrameRate, holdSpan, noteLoadOrder } from './timeline.js';
 
 const f32 = Math.fround;
 const inner = f32(1.225), outer = f32(4.8);
@@ -38,7 +38,7 @@ export function bindEachLines(notes) {
     points.get(n.time).push(n);
   }
   for (const group of points.values()) {
-    group.sort((a, b) => Number(isHead(a)) - Number(isHead(b)));
+    group.sort(noteLoadOrder);
     for (let i = 0; i + 1 < group.length; i++) {
       let provider = group[i], until = endsAt(provider);
       const links = [];

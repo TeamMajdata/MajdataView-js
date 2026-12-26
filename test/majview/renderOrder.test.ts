@@ -30,6 +30,13 @@ function board(notes: object[], classic = false) {
 }
 
 describe('Game note and effect depth', () => {
+  it('stacks folded star copies next to one another without reordering the source chart', () => {
+    const { notes } = compileChart({ first: 1, inote_1: '(120){4}1-5[4:1]/5-1[4:1]/1-5[4:1],E' }, 0);
+    const draw = board(notes.map((n, index) => ({ ...n, id: String(index) })));
+    expect(draw(0.9).order).toEqual(['2', '4', '0', '3', '1']);
+    expect(notes.map((n) => n.lane)).toEqual([1, 1, 5, 5, 1, 1]);
+  });
+
   it('keeps loading order across HS changes, including folded slide heads', () => {
     // Later notes can enter their pools earlier at low HS.
     const draw = board([

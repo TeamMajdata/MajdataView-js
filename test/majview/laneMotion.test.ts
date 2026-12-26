@@ -3,7 +3,8 @@ import { sprites } from '../../skin/atlas.json';
 import { bindEachLines, drawLaneNote } from '../../src/core/laneMotion.js';
 import { laneAngle } from '../../src/core/geometry.js';
 import { compileChart } from '../../src/core/simai.js';
-import type { ReplayJudgement } from '../../src/core/replay';
+import { indexReplay, type ReplayJudgement } from '../../src/core/replay';
+import { withReplay } from '../../src/core/replayChart';
 
 type Note = {
   kind: string; lane: number; time: number; end: number; judgement?: ReplayJudgement;
@@ -99,6 +100,19 @@ describe('Game TapDrop and stars', () => {
 });
 
 describe('Game EachLineBinding', () => {
+  it('keeps one link on the second repeated head when a different star separates the copies', () => {
+    const chart = compileChart({ first: 1, inote_1: '(120){4}1-5[4:1]/5-1[4:1]/1-5[4:1],E' }, 0);
+    const { notes } = withReplay(chart, indexReplay([
+      { inputId: 128, time: 0.95, state: 1 }, { inputId: 132, time: 1.03, state: 1 },
+    ], 120));
+    const copy = notes[4];
+    const bindings = bindEachLines(notes);
+    expect([...bindings.keys()]).toEqual([copy]);
+    // The first head leaves on frame 114. The remaining pair lasts to 124.
+    expect(render(copy, 123 / 120, 7.5, notes).links.map((c) => c[0])).toEqual(['eachline4']);
+    expect(render(copy, 124 / 120, 7.5, notes).links).toHaveLength(0);
+  });
+
   it('links every adjacent pair in folding order, using the first tap as distance provider', () => {
     const notes = compile('1-3[4:1]/4h[2:1]/6/7/5m');
     const provider = notes.find((n) => n.lane === 6)!;

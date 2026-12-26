@@ -11,7 +11,7 @@ import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
 import { displayedDeluxe } from './replayScore';
 import { sensorPoint } from './geometry.js';
 import {
-  displayIndex, gameFrameRate, hanabiTimeline, judgementTime, lowerBound, upperBound, scoreTimeline, scoreAt,
+  displayIndex, gameFrameRate, hanabiTimeline, judgementTime, lowerBound, noteLoadOrder, upperBound, scoreTimeline, scoreAt,
 } from './timeline.js';
 import {
   guideAlpha, guidePose, hiddenArrows, restoredArrows, slideFadeComplete, slideFadeIn, slideProgress,
@@ -138,8 +138,7 @@ const COUNTER_KINDS = ['Tap', 'Hold', 'Slide', 'Touch', 'Break'];
 
 // NoteLoader assigns depth while walking chart times, before HS determines
 // when an object enters its pool. Folded slide heads follow ordinary taps.
-const loadOrder = (a, b) => a.n.time - b.n.time ||
-  Number(a.n.kind === 'star') - Number(b.n.kind === 'star') || a.index - b.index;
+const loadOrder = (a, b) => noteLoadOrder(a.n, b.n) || a.index - b.index;
 const resultOrder = (a, b) => slideResultPriority(a.n.judgement?.grade) - slideResultPriority(b.n.judgement?.grade);
 
 /**

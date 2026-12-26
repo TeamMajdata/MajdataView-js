@@ -30,6 +30,11 @@ export const judgementTime = (n) => n.judgement?.time ?? n.end;
 export const gameFrameRate = (chart) => chart?.replay ? chart.replay.frameRate : chart?.autoplayFrameRate;
 const hit = (grade = 7) => grade > 0 && grade < 14;
 
+// NoteLoader creates ordinary notes first, followed by a block of stars
+// per folded track. Input queues, EachLine bindings and depth share this order.
+const headGroup = (n) => n.kind === 'star' || n.slideHead ? 1 + (n.slideOrder ?? 0) : 0;
+export const noteLoadOrder = (a, b) => a.time - b.time || headGroup(a) - headGroup(b);
+
 // Leave room for the longest Break and Hanabi clips, even on a late replay judgement.
 const EFFECT_DURATION = 48 / 60;
 export function chartDuration(chart) {

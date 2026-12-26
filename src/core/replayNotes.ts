@@ -1,6 +1,6 @@
 import { firstSample, frameWindow, gameMilliseconds, gameNoteTime, sensorId, type ReplayInputs, type ReplayJudgement, type ReplayPress } from './replay';
 import { addReleaseFrames, sampleNoteFrames, type NoteFrame } from './replayNoteFrames';
-import { lowerBound } from './timeline.js';
+import { lowerBound, noteLoadOrder } from './timeline.js';
 
 type Note = {
   kind: string;
@@ -19,7 +19,6 @@ const FRAME = 1 / 60;
 const EPS = 1e-9;
 const touch = (n: Note) => n.kind === 'touch' || n.kind === 'touchHold';
 const hold = (n: Note) => n.kind === 'hold' || n.kind === 'touchHold';
-const slideHead = (n: Note) => n.slideHead || n.kind === 'star';
 const sensor = (n: Note) => sensorId(touch(n) ? n.area! : 'A', n.lane);
 const button = (n: Note) => 128 + n.lane - 1;
 const pressEnd = (p: ReplayPress) => p.end;
@@ -421,11 +420,7 @@ function judgeSampled<T extends Note>(notes: T[], inputs: ReplayInputs, fps: num
 
 /** Precompute Game's default modern judgments on the music clock for frame-independent seeking. */
 export function judgeNotes<T extends Note>(notes: readonly T[], inputs: ReplayInputs): Map<T, ReplayJudgement> {
-  // NoteLoader queues ordinary notes first. All heads of a folded path
-  // take consecutive slots, even when other slides separate them in Simai.
-  const targets = notes.filter((n) => n.kind !== 'slide')
-    .sort((a, b) => a.time - b.time || Number(slideHead(a)) - Number(slideHead(b))
-      || (a.slideOrder ?? 0) - (b.slideOrder ?? 0));
+  const targets = notes.filter((n) => n.kind !== 'slide').sort(noteLoadOrder);
   if (inputs.frameRate) return judgeSampled(targets, inputs, inputs.frameRate);
   const heads = judgeHeads(targets, inputs);
   const contacts = new Map<Note, ReplayPress[]>();
