@@ -240,6 +240,16 @@ describe('sampled Game updates', () => {
     expect(results.map((r) => r.order)).toEqual([0, 1, 3, 2]);
   });
 
+  it('admits the next pair one frame before the previous pair frees its slots', () => {
+    // At 144 Hz NoteLoader's float lead spawns both lane-3 taps on frame
+    // 10475. Rounding only the final lead delays them until frame 10476,
+    // reversing their visit order and leaving the A3 press unused.
+    const notes = [tap(1, 72.75), tap(2, 72.75), tap(3, 73.487), tap(3, 73.487)];
+    const results = sampled(144, notes, down(128, 72.75), down(129, 72.75), down(130, 73.487), down(2, 73.487));
+    expect(results.map((r) => r.grade)).toEqual([7, 7, 7, 7]);
+    expect(results[3].time).toBe(10583 / 144);
+  });
+
   it('allows a mine avoidance to advance the queue before a pending hold head', () => {
     const notes = [touchHold('A', 1, 2), touch('A', 1, 1.05), { ...touch('A', 1, 1.1), mine: true }];
     const [long, short, mine] = sampled(120, notes, down(0, 1.2), up(0, 1.22));

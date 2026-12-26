@@ -77,11 +77,15 @@ export function addReleaseFrames(seconds: number, step: number, count: number) {
 
 // The recording has no scroll settings. Use Game's default 7.5 speeds for
 // NoteLoader's appearance order, independently of the viewer's display speed.
+// Match CreateTap's float operations. A one-frame change in admission can
+// reverse which slots two simultaneous notes reuse and who consumes a click.
+const appearRate = f32(0.265);
+const scaledDistance = f32(f32(1 - f32(appearRate * f32(1.225))) + f32(f32(4.8) * appearRate));
 function appearance(n: TimedNote) {
-  const speed = Math.abs(n.speed ?? 1);
+  const speed = Math.abs(f32(n.speed ?? 1));
   const lead = n.kind.startsWith('touch') ? touchDuration(7.5 * speed)
-    : (4.8 + 1 / 0.265 - 1.225) / (noteSpeed(7.5) * speed);
-  return f32(f32(n.time) - Math.max(f32(lead), f32(0.15)));
+    : f32(scaledDistance / f32(f32(noteSpeed(7.5) * speed) * appearRate));
+  return f32(f32(n.time) - Math.max(lead, f32(0.15)));
 }
 
 /** GamePlayManager updates the active slots before admitting new notes. A
