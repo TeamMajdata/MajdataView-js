@@ -958,17 +958,25 @@ export function compileChart(fields, difficulty) {
     const time = timingPoint.time + offset;
     const speed = timingPoint.hs;
 
+    // MajSimai's lenient reader accepts any digit. Only 1–8 name playable
+    // lanes. In particular A9 must not be indexed as B1 during a replay.
+    const playable = timingPoint.notes.filter((note) => {
+      if (note.start >= 1 && note.start <= 8) return true;
+      warnings.push({ time, token: note.raw, message: 'Invalid lane ' + note.start });
+      return false;
+    });
+
     // MajdataPlay's IsEachNote counts only notes whose path is not a mine, never marks a mine as
     // an each, and counts a star head once for its slide (the slide itself never counts).
-    const slideEach = timingPoint.notes.filter((note) => note.type === NoteType.Slide && !note.isMine).length > 1;
+    const slideEach = playable.filter((note) => note.type === NoteType.Slide && !note.isMine).length > 1;
     const otherEach =
-      timingPoint.notes.filter((note) => note.type !== NoteType.Slide && !note.isMine).length > 1;
+      playable.filter((note) => note.type !== NoteType.Slide && !note.isMine).length > 1;
     const eachOf = (note) => !note.isMine && (note.type === NoteType.Slide ? slideEach : otherEach);
 
     // Slides are built first: a star head is only worth drawing when one of its slides is
     // drawable, so the heads below look their slides up here.
     const slides = new Map();
-    for (const note of timingPoint.notes) {
+    for (const note of playable) {
       if (note.type !== NoteType.Slide) continue;
       const n = noteSpeedFields(note, time, speed, eachOf(note));
       n.kind = 'slide';
@@ -988,7 +996,7 @@ export function compileChart(fields, difficulty) {
     }
 
     const group = [];
-    for (const note of timingPoint.notes) {
+    for (const note of playable) {
       if (note.type === NoteType.Slide) {
         const n = slides.get(note);
         if (n) group.push(n);

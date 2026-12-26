@@ -29,3 +29,12 @@ it('plays the sample trace from either mmfcapi timestamp format with identical r
   expect(sounds.filter((e) => e.name === 'slide').map((e) => e.time)).toEqual([7, 9]);
   expect(soundEvents(old)).toEqual(sounds);
 });
+
+it('does not consume an adjacent zone or crash on invalid lanes from the lenient reader', () => {
+  const chart = compileChart({ inote_1: '(120){4}0,9,A9/B1,E9,1,' }, 0);
+  expect(chart.warnings).toHaveLength(4);
+  const play = withReplay(chart, indexReplay([{ inputId: 8, time: 1, state: 1 }]));
+  expect(play.notes).toHaveLength(2);
+  expect(play.notes[0]).toMatchObject({ kind: 'touch', area: 'B', lane: 1, each: false, judgement: { grade: 7 } });
+  expect(play.notes[1].judgement.grade).toBe(0);
+});
