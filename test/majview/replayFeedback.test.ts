@@ -32,7 +32,12 @@ it('draws all 33 touch zones and eight buttons, ignores cabinet keys and leaves 
   drawReplayInputs(feedback, track, -0.1);
   expect(feedback.draw).not.toHaveBeenCalled();
   drawReplayInputs(feedback, track, 2);
-  const points = feedback.draw.mock.calls.filter(([key]) => key === 'circlemiss').map(([, x, y]) => [x, y]);
+  const rings = feedback.draw.mock.calls;
+  expect(rings).toHaveLength(82);
+  expect(rings.every(([key]) => key === 'circlemiss')).toBe(true);
+  expect(rings.filter((call) => call[7] === 0xffcf60)).toHaveLength(8);
+  expect(rings.filter((call) => call[7] === 0x75efff)).toHaveLength(33);
+  const points = rings.filter((call) => call[7] !== 0xffffff).map(([, x, y]) => [x, y]);
   expect(points).toHaveLength(41);
   expect(points).toContainEqual(Object.values(sensorPoint('A', 1)));
   expect(points).toContainEqual(Object.values(sensorPoint('E', 8)));
@@ -54,7 +59,7 @@ it('suppresses outer flashes on successful hits but keeps the physical contact m
     return feedback.draw.mock.calls.map(([key]) => key);
   };
   expect(frame(0.99)).toContain('feedback_circle');
-  expect(frame(1)).toEqual(['circlemask', 'circlemiss', 'circlemask', 'circlemiss']);
+  expect(frame(1)).toEqual(Array(4).fill('circlemiss'));
   expect(frame(1.41)).not.toContain('feedback_circle');
   expect(frame(1.5)).toContain('feedback_circle');
 });

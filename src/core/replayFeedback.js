@@ -48,8 +48,9 @@ export function drawReplayInputs(layer, feedback, time) {
   for (const { point, tint, presses } of feedback.markers) {
     const press = presses[upperBound(presses, time, startTime) - 1];
     if (press && time < press.end) {
-      layer.draw('circlemask', point.x, point.y, 0, 0.09, 0.09, 1, tint);
-      layer.draw('circlemiss', point.x, point.y, 0, 0.25, 0.25, 1, tint);
+      // Keep the middle clear so contacts do not obscure the star or TouchHold.
+      layer.draw('circlemiss', point.x, point.y, 0, 0.28, 0.28, 1, tint);
+      layer.draw('circlemiss', point.x, point.y, 0, 0.09, 0.09, 1, 0xffffff);
     }
   }
 }
