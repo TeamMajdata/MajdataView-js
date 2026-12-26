@@ -943,6 +943,27 @@ function noteSpeedFields(note, time, speed, each) {
   };
 }
 
+// Game's NoteFolding groups paths within one timing point. Only the first
+// path in a * group carries the head. Mine flags and @ are not part of the
+// folding key, so the first member supplies those flags to the whole group.
+function foldedSources(notes) {
+  const heads = new Map(), groups = new Map(), sources = new Map();
+  for (const n of notes) if (n.related.length) heads.set(n.related[0], n);
+  for (const n of notes) {
+    if (n.type !== NoteType.Slide) continue;
+    const head = heads.get(n);
+    const key = [n.start, n.raw, n.slideStart, n.slideTime, n.isBreak, n.area,
+      !!head, head?.isBreak, head?.isEx, head?.isHanabi, head?.isFakeRotate, head?.isForceStar].join('|');
+    const first = groups.get(key);
+    if (!first) groups.set(key, n);
+    else {
+      sources.set(n, first);
+      if (head) sources.set(head, heads.get(first));
+    }
+  }
+  return sources;
+}
+
 export function compileChart(fields, difficulty) {
   const text = fields['inote_' + (difficulty + 1)];
   if (!text) throw Error('This difficulty has no chart.');
@@ -969,16 +990,25 @@ export function compileChart(fields, difficulty) {
 
     // MajdataPlay's IsEachNote counts only notes whose path is not a mine, never marks a mine as
     // an each, and counts a star head once for its slide (the slide itself never counts).
-    const slideEach = playable.filter((note) => note.type === NoteType.Slide && !note.isMine).length > 1;
+    const paths = playable.filter((note) => note.type === NoteType.Slide);
+    const slideEach = paths.filter((note) => !note.isMine).length > 1;
     const otherEach =
       playable.filter((note) => note.type !== NoteType.Slide && !note.isMine).length > 1;
     const eachOf = (note) => !note.isMine && (note.type === NoteType.Slide ? slideEach : otherEach);
 
     // Slides are built first: a star head is only worth drawing when one of its slides is
     // drawable, so the heads below look their slides up here.
+    const sources = paths.length > 1 ? foldedSources(playable) : null;
     const slides = new Map();
-    for (const note of playable) {
-      if (note.type !== NoteType.Slide) continue;
+    for (const note of paths) {
+      const original = slides.get(sources?.get(note));
+      if (original) {
+        // Keep every score contribution and every tap head. Game renders a
+        // single track, guide and SlideOK for all copies of a folded path.
+        original.each = !original.mine;
+        slides.set(note, { ...original, folded: true });
+        continue;
+      }
       const n = noteSpeedFields(note, time, speed, eachOf(note));
       n.kind = 'slide';
       n.travel = note.slideStart + offset;
@@ -1005,7 +1035,8 @@ export function compileChart(fields, difficulty) {
         const related = note.related.map((slide) => slides.get(slide)).filter(Boolean);
         // A head whose only slides are undrawable would be a star that never moves.
         if (note.related.length > 0 && related.length === 0) continue;
-        const n = noteSpeedFields(note, time, speed, eachOf(note));
+        const head = sources?.get(note) ?? note;
+        const n = noteSpeedFields(head, time, speed, eachOf(head));
         // MajSimai preserves @ as a tap head, but Game's CreateStar always
         // instantiates a rotating star. Standalone $ taps keep their own flags.
         n.kind = related.length ? 'star' : 'tap';

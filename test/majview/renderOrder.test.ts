@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Board } from '../../src/core/renderer.js';
-import { displayIndex, hanabiTimeline } from '../../src/core/timeline.js';
+import { compileChart } from '../../src/core/simai.js';
+import { withAutoplay } from '../../src/core/replayChart';
+import { displayIndex, hanabiTimeline, scoreTimeline } from '../../src/core/timeline.js';
 
 vi.mock('pixi.js', () => ({}));
 
@@ -60,6 +62,33 @@ describe('Game note and effect depth', () => {
       const ids = notes.map((n) => n.id);
       expect(draw(1.7).order).toEqual(classic ? ids : ids.reverse());
       expect(draw(2.1).order).toEqual(['7', '5', '8', '10', '1', '14', '0']);
+    }
+  });
+
+  it.each([
+    ['1-5[2:1]/1-5[2:1]', 2, 1, 4],
+    ['1-5[2:1]*-5[2:1]', 1, 2, 3],
+    ['1?-5[2:1]/1?-5[2:1]', 0, 1, 2],
+    ['1x-5[2:1]/1-5[2:1]', 2, 2, 4],
+    ['1-5[2:1]b/1-5[2:1]', 2, 2, 4],
+    ['1-5[2:1]/1-5[4:2]', 2, 2, 4],
+    ['1Q939K1[2:1]/1Q939K1[2:1]', 2, 1, 4],
+    ['1w5[2:1]/1w5[2:1]', 2, 1, 4],
+  ] as const)('folds duplicate tracks and results without losing stars or combo on %s', (text, heads, tracks, total) => {
+    const { notes } = withAutoplay(compileChart({ first: 1, inote_1: '(120){4}' + text + ',' }, 0));
+    const draw = board(notes.map((n) => ({ ...n, id: n.kind })));
+    expect(draw(0.9).order.filter((kind) => kind === 'star')).toHaveLength(heads);
+    expect(draw(1.5).order.filter((kind) => kind === 'slide')).toHaveLength(tracks);
+    expect(draw(2.6).order.filter((kind) => kind === 'slide')).toHaveLength(tracks);
+    expect(scoreTimeline(notes).at(-1)?.score).toMatchObject({ combo: total, dxScore: total * 3 });
+  });
+
+  it('uses the first mine flag of the group, matching the Game folding key', () => {
+    for (const [text, mine] of [['1-5m[2:1]/1-5[2:1]', true], ['1-5[2:1]/1-5m[2:1]', false]] as const) {
+      const { notes } = compileChart({ first: 1, inote_1: '(120){4}' + text + ',' }, 0);
+      const paths = notes.filter((n) => n.kind === 'slide');
+      expect(paths[0]).toMatchObject({ mine, each: !mine });
+      expect(paths[1]).toMatchObject({ mine, each: !mine, folded: true });
     }
   });
 

@@ -287,7 +287,7 @@ export class Board {
         for (let i = lowerBound(this.index, time, (e) => e.latest); i < this.index.length; i++) {
           const e = this.index[i];
           if (e.from > time) break;
-          if (e.to >= time) visible.push(e);
+          if (e.to >= time && !e.n.folded) visible.push(e);
         }
       }
       visibleNotes = visible.length;
