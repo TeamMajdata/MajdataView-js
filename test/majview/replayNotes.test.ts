@@ -76,6 +76,18 @@ describe('Game head judgment on IORecorder timestamps', () => {
     expect(notes[0]).toBe(star);
   });
 
+  it('keeps the slide relation of an @ head while treating a forced star as an ordinary tap', () => {
+    const { notes } = compileChart({ inote_1: '(120){4}1b@-5[4:1]/1$,', first: '1' }, 0);
+    const [head, , ordinary] = notes;
+    expect(head).toMatchObject({ kind: 'tap', slideHead: true, brk: true });
+    expect(ordinary).toMatchObject({ kind: 'tap', star: true });
+    for (const fps of [undefined, 120]) {
+      const results = judgeNotes(notes, indexReplay([down(128)], fps));
+      expect(results.get(ordinary)?.grade).toBe(7);
+      expect(results.get(head)?.grade).toBe(0);
+    }
+  });
+
   it('respects lane FIFO and release / re-press pairs within one millisecond', () => {
     const notes = [tap(1, 1.1), tap(), tap(1, 1.2)];
     const [second, first, third] = play(notes, down(0, 1.1), up(0, 1.1), down(0, 1.1));

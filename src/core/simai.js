@@ -1005,6 +1005,8 @@ export function compileChart(fields, difficulty) {
         // A head whose only slides are undrawable would be a star that never moves.
         if (note.related.length > 0 && related.length === 0) continue;
         const n = noteSpeedFields(note, time, speed, eachOf(note));
+        // A tap-shaped @ head is still built by its slide in Game's NoteFolding.
+        if (related.length > 0) n.slideHead = true;
         // Only a slide head is a "star" for the renderer: it spins while its slide travels.
         // A tap forced to the star skin ($) is drawn as a star but does not spin.
         n.kind = note.isStar && related.length > 0 ? 'star' : 'tap';

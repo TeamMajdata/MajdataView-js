@@ -11,12 +11,14 @@ type Note = {
   mine?: boolean;
   ex?: boolean;
   each?: boolean;
+  slideHead?: boolean;
 };
 
 const FRAME = 1 / 60;
 const EPS = 1e-9;
 const touch = (n: Note) => n.kind === 'touch' || n.kind === 'touchHold';
 const hold = (n: Note) => n.kind === 'hold' || n.kind === 'touchHold';
+const slideHead = (n: Note) => n.slideHead || n.kind === 'star';
 const sensor = (n: Note) => sensorId(touch(n) ? n.area! : 'A', n.lane);
 const button = (n: Note) => 128 + n.lane - 1;
 const pressEnd = (p: ReplayPress) => p.end;
@@ -415,7 +417,7 @@ export function judgeNotes<T extends Note>(notes: readonly T[], inputs: ReplayIn
   // NoteLoader.NoteFolding enqueues ordinary notes before spawning the slide heads
   // of the same timing point. Keep chart order within each of those two groups.
   const targets = notes.filter((n) => n.kind !== 'slide')
-    .sort((a, b) => a.time - b.time || Number(a.kind === 'star') - Number(b.kind === 'star'));
+    .sort((a, b) => a.time - b.time || Number(slideHead(a)) - Number(slideHead(b)));
   if (inputs.frameRate) return judgeSampled(targets, inputs, inputs.frameRate);
   const heads = judgeHeads(targets, inputs);
   const contacts = new Map<Note, ReplayPress[]>();
