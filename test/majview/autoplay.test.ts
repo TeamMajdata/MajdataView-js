@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compileChart } from '../../src/core/simai.js';
-import { withAutoplay } from '../../src/core/replayChart';
+import { withAutoplay, withReplay } from '../../src/core/replayChart';
+import { indexReplay } from '../../src/core/replay';
 import { chartStart, gameFrameRate, hanabiTimeline, scoreTimeline, soundEvents } from '../../src/core/timeline.js';
 
 function compile(token: string) {
@@ -62,6 +63,18 @@ describe('autoplay preview clock', () => {
     const events = soundEvents(preview);
     expect(events.filter((e) => e.name === 'answer').map((e) => e.time)).toEqual([2.5]);
     expect(events.filter((e) => e.name === 'judge').map((e) => e.time)).toEqual([298 / 120, 302 / 120]);
+  });
+
+  it('plays the riser from an early TouchHold head through the sampled short tail', () => {
+    const chart = compileChart({ first: 2.5, inote_1: '(120){4}Ch[#0.01],' }, 0);
+    const inputs = indexReplay([
+      { inputId: 16, state: 1, time: 2.4 }, { inputId: 16, state: 0, time: 2.6 },
+    ], 120);
+    const events = soundEvents(withReplay(chart, inputs));
+    expect(events.find((e) => e.name === 'touchHold_riser')).toEqual({
+      name: 'touchHold_riser', time: 288 / 120, length: (302 / 120) - (288 / 120),
+    });
+    expect(events.filter((e) => e.name === 'answer')).toHaveLength(1);
   });
 
   it('keeps the first early head audible when it precedes the first clock tick', () => {

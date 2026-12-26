@@ -105,10 +105,10 @@ export function soundEvents(chart) {
       } else {
         // TouchHoldDrop.BodyCheck keeps requesting the riser after a successful
         // head until End(). Only a recovered miss depends on the held spans.
-        if (long && (!result || (result.headGrade != null && hit(result.headGrade)))) {
+        if ((!result && long) || (result?.headGrade != null && hit(result.headGrade))) {
           const start = result?.headTime ?? n.time;
           if (time > start) add(start, 'touchHold_riser', time - start);
-        } else if (long) {
+        } else if (result) {
           for (const span of result.held ?? []) {
             if (span.end > span.start) add(span.start, 'touchHold_riser', span.end - span.start);
           }
