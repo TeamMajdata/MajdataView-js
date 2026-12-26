@@ -179,8 +179,7 @@ describe('Game judgment effects', () => {
     const p = sensorPoint('D', 3);
     expect(target.rays.position.set).toHaveBeenCalledWith(p.x, p.y);
     Board.prototype.drawHanabi.call(target, 2 + 6.5 / 60);
-    const next = animations.fire[7].find(([key]) => key === 'firework_new')!;
-    expect(target.rays.scale.set.mock.calls.at(-1)?.[0]).toBeCloseTo(Number(next[4]) / 2);
+    expect(target.rays.scale.set.mock.calls.at(-1)?.[0]).toBeCloseTo(0.07910126, 6);
     Board.prototype.drawHanabi.call(target, 1);
     expect(target.rays.visible).toBe(false);
     expect(target.glows.draw.mock.calls.at(-1)?.[6]).toBe(0.5);

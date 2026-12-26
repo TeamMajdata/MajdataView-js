@@ -4,6 +4,7 @@ import { createShineMesh, setSpriteFrame } from './spriteMaterial.js';
 import { drawTouch, drawTouchBorders, TouchHoldBorders } from './touchMotion.js';
 import { Application, Assets, Container, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js';
 import animations from './generated/effects.json' with { type: 'json' };
+import { sampleEffectSprite } from './effectSampling.js';
 import { addJudgeFallbacks } from './effects.js';
 import { createHanabiRays } from './hanabi.js';
 import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
@@ -389,17 +390,14 @@ export class Board {
     const i = this.chart && !this.hideNotes ? upperBound(this.fires, time, (e) => e.time) - 1 : -1;
     const event = this.fires?.[i];
     const age = event ? (time - event.time) * animations.fps : -1;
-    const index = Math.floor(age), t = age - index;
-    const frame = animations.fire[index], next = animations.fire[index + 1];
     this.rays.visible = false;
-    if (frame && next) {
+    const clip = animations.fire;
+    if (age >= 0 && age < clip.length - 1) {
       const p = sensorPoint(event.area, event.lane);
-      for (let j = 0; j < frame.length; j++) {
-        const a = frame[j], b = next[j];
-        const [key, x, y] = a;
-        const angle = a[3] + (b[3] - a[3]) * t;
-        const sx = a[4] + (b[4] - a[4]) * t, sy = a[5] + (b[5] - a[5]) * t;
-        const alpha = a[6] + (b[6] - a[6]) * t;
+      const sample = [];
+      for (let j = 0; j < clip.sprites.length; j++) {
+        if (!sampleEffectSprite(clip, age, j, sample)) break;
+        const [key, x, y, angle, sx, sy, alpha, tint] = sample;
         if (key === 'firework_new') {
           this.rays.visible = sx > 0 && sy > 0 && alpha > 0;
           this.rays.position.set(p.x + x, p.y + y);
@@ -410,7 +408,7 @@ export class Board {
           uniforms.uniforms.uFire[1] = (Math.ceil(time * 2.5) % 5) / 5;
           uniforms.update();
         } else {
-          this.glows.draw(key, p.x + x, p.y + y, angle, sx, sy, alpha, a[7]);
+          this.glows.draw(key, p.x + x, p.y + y, angle, sx, sy, alpha, tint);
         }
       }
     }

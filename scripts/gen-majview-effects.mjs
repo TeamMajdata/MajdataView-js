@@ -1,23 +1,31 @@
 #!/usr/bin/env node
-// Sample Game's sprite animations and Hold_Effect particles in 1080px board units.
+// Extract Game's sprite animations and Hold_Effect curves in 1080px board units.
 //   node scripts/gen-majview-effects.mjs ../MajdataPlay/Assets
 // Only the generated data is used by the player. The texture names correspond to
 // skin/atlas.json and scripts/gen-majview-effect-skin.mjs.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { deepStrictEqual } from 'node:assert';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const assets = resolve(process.argv[2] ?? '../MajdataPlay/Assets');
 const read = (name) => readFileSync(join(assets, name), 'utf8').replaceAll('\r', '');
 const prefab = (name) => read('Prefabs/Game/' + name + '.prefab');
 const fps = 60;
 const radians = Math.PI / 180;
-const round = (value) => Number(value.toFixed(4));
+const round = (value) => Number(value.toFixed(9));
 const colorByte = (value) => Math.max(0, Math.min(255, Math.round(value * 255)));
 
 function keys(text) {
-  return [...text.matchAll(/time: (\S+)\s+value: (\S+)\s+inSlope: (\S+)\s+outSlope: (\S+)/g)]
-    .map(([, t, v, i, o]) => ({ t: Number(t), v: Number(v), i: Number(i), o: Number(o) }));
+  const pattern = /time: (\S+)\s+value: (\S+)\s+inSlope: (\S+)\s+outSlope: (\S+)\s+tangentMode: \d+\s+weightedMode: (\d+)\s+inWeight: (\S+)\s+outWeight: (\S+)/g;
+  const matches = [...text.matchAll(pattern)];
+  if (!matches.length) throw Error('Missing animation keys');
+  return matches.map(([, t, v, i, o, mode, wi, wo]) => {
+    if (((mode & 1) && Math.abs(wi - 1 / 3) > 1e-6) || ((mode & 2) && Math.abs(wo - 1 / 3) > 1e-6)) {
+      throw Error('Unsupported non-default tangent weight at ' + t);
+    }
+    return { t: Number(t), v: Number(v), i: Number(i), o: Number(o), mode: Number(mode) };
+  });
 }
 
 // The current clips use cubic Hermite curves with default weights and stepped
@@ -29,10 +37,33 @@ function sample(points, time, fallback) {
   if (index < 0) return points.at(-1).v;
   const a = points[index - 1], b = points[index];
   const duration = b.t - a.t, u = (time - a.t) / duration;
-  if (a.o === undefined) return a.v + u * (b.v - a.v);
   if (!Number.isFinite(a.o) || !Number.isFinite(b.i)) return a.v;
   return a.v + u * u * (3 - 2 * u) * (b.v - a.v)
     + u * (1 - u) * duration * ((1 - u) * a.o - u * b.i);
+}
+
+// Unity's Animator bakes weighted segments at the clip sample rate, even
+// with default 1/3 weights. Other segments retain their Hermite tangents.
+function channel(points, fallback = 1, unit = 1, rate = fps) {
+  if (!points?.length) return round(fallback * unit);
+  if (points.every((p) => p.v === points[0].v && !p.i && !p.o)) return round(points[0].v * unit);
+  const slope = (s) => Number.isFinite(s) ? round(s * unit / rate) : null;
+  const result = [];
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[i + 1];
+    const time = a.t * rate;
+    const frame = Math.abs(Math.round(time) - time) < 1e-5 ? Math.round(time) : round(time);
+    if (b && ((a.mode & 2) || (b.mode & 1))) {
+      for (let f = frame; f < Math.round(b.t * rate); f++) {
+        const key = [f, round(sample(points, f / rate) * unit)];
+        if (f === frame && a.i) key.push(slope(a.i));
+        result.push(key);
+      }
+    } else {
+      result.push([frame, round(a.v * unit), slope(a.i), slope(a.o)]);
+    }
+  }
+  return result;
 }
 
 function curves(clip) {
@@ -98,38 +129,68 @@ function hierarchy(name, owner, rootName) {
 
 function animation(clipName, nodes, texture) {
   const clip = read('Animation/' + clipName + '.anim');
+  deepStrictEqual(Number(clip.match(/m_SampleRate: (\S+)/)[1]), fps);
   const length = Math.round(Number(clip.match(/m_StopTime: (\S+)/)[1]) * fps);
   const tracks = curves(clip);
   for (const path of tracks.keys()) {
     if (!nodes.some((node) => node.path === path)) throw Error('Unmatched animation path: ' + path);
   }
-  // Keep invisible endpoints and stable sprite indices for sub-frame sampling.
-  const frames = Array.from({ length: length + 1 }, (_, frame) => {
-    const output = [];
-    for (const node of nodes) {
-      const { path, parent, local } = node;
-      const get = (key, fallback = 1) => sample(tracks.get(path)?.[key], frame / fps, local[key] ?? fallback);
-      const angle = 2 * Math.atan2(local['m_LocalRotation.z'], local['m_LocalRotation.w']);
-      const cos = Math.cos(parent?.angle ?? 0), sin = Math.sin(parent?.angle ?? 0);
-      const x = parent ? get('m_LocalPosition.x') * parent.sx : 0;
-      const y = parent ? get('m_LocalPosition.y') * parent.sy : 0;
-      node.x = (parent?.x ?? 0) + x * cos - y * sin;
-      node.y = (parent?.y ?? 0) + x * sin + y * cos;
-      node.angle = (parent?.angle ?? 0) + get('localEulerAnglesRaw.z', angle / radians) * radians;
-      node.sx = (parent?.sx ?? 1) * get('m_LocalScale.x');
-      node.sy = (parent?.sy ?? 1) * get('m_LocalScale.y');
-      if (!node.sprite) continue;
-      const key = texture(path);
-      if (!key) continue;
-      const alpha = get('m_Enabled') * get('m_Color.a') * get('material._Alpha');
-      const tint = colorByte(get('m_Color.r')) << 16 | colorByte(get('m_Color.g')) << 8 | colorByte(get('m_Color.b'));
-      output.push([key, ...[node.x * 100, -node.y * 100, -node.angle, node.sx, node.sy, alpha].map(round), tint]);
-    }
-    return output;
-  });
-  const visible = (frame) => frame.some(([, , , , sx, sy, alpha]) => sx && sy && alpha > 0);
-  while (frames.length > 1 && !visible(frames.at(-1)) && !visible(frames.at(-2))) frames.pop();
-  return frames;
+  const transforms = [], sprites = [];
+  for (const { path, parent, local, sprite } of nodes) {
+    const props = tracks.get(path) ?? {};
+    const get = (key, fallback, unit) => channel(props[key], local[key] ?? fallback, unit);
+    const angle = 2 * Math.atan2(local['m_LocalRotation.z'], local['m_LocalRotation.w']);
+    // These effects use uniform XY scales. The runtime combines vector keys,
+    // including any weight flag present on only one component.
+    const sx = props['m_LocalScale.x'], sy = props['m_LocalScale.y'];
+    const unweighted = (points) => points?.map(({ t, v, i, o }) => [t, v, i, o]);
+    deepStrictEqual(unweighted(sx), unweighted(sy));
+    if (!sx) deepStrictEqual(local['m_LocalScale.x'], local['m_LocalScale.y']);
+    const scale = sx?.map((p, i) => ({ ...p, mode: p.mode | sy[i].mode }));
+    const node = transforms.length;
+    transforms.push({
+      parent: nodes.indexOf(parent),
+      x: parent ? get('m_LocalPosition.x', 0, 100) : 0,
+      y: parent ? get('m_LocalPosition.y', 0, -100) : 0,
+      angle: get('localEulerAnglesRaw.z', angle / radians, -radians),
+      scale: channel(scale, local['m_LocalScale.x']),
+    });
+    const key = sprite && texture(path);
+    if (!key) continue;
+    const rgb = ['r', 'g', 'b'].map((c) => get('m_Color.' + c, 1));
+    const tint = rgb.every(Number.isFinite)
+      ? colorByte(rgb[0]) << 16 | colorByte(rgb[1]) << 8 | colorByte(rgb[2]) : rgb;
+    const color = get('m_Color.a', 1), material = get('material._Alpha', 1);
+    if (color !== 1 && material !== 1) throw Error('Combined alpha curves at ' + path);
+    const entry = { node, key, tint, alpha: color === 1 ? material : color };
+    if (props.m_Enabled) entry.enabled = get('m_Enabled', 1);
+    sprites.push(entry);
+  }
+
+  // Retain one terminal invisible frame. Some source clips run on well
+  // after their last sprite has faded or shrunk to zero.
+  function visible(frame) {
+    return sprites.some(({ node }) => {
+      const props = tracks.get(nodes[node].path);
+      const get = (k) => sample(props?.[k], frame / fps, 1);
+      if (get('m_Enabled') * get('m_Color.a') * get('material._Alpha') <= 0) return false;
+      for (let n = nodes[node]; n; n = n.parent) {
+        const scale = tracks.get(n.path)?.['m_LocalScale.x'];
+        if (!sample(scale, frame / fps, n.local['m_LocalScale.x'])) return false;
+      }
+      return true;
+    });
+  }
+  let last = length;
+  while (last > 0 && !visible(last) && !visible(last - 1)) last--;
+  const clipData = { length: last + 1, nodes: transforms, sprites };
+  // Tap and Touch reuse the same alpha curve on every sprite.
+  const alpha = sprites[0].alpha;
+  if (sprites.every((s) => isDeepStrictEqual(s.alpha, alpha))) {
+    clipData.alpha = alpha;
+    for (const sprite of sprites) delete sprite.alpha;
+  }
+  return clipData;
 }
 
 function holdParticles() {
@@ -145,11 +206,11 @@ function holdParticles() {
     t: Number(color.match(new RegExp('atime' + i + ': (\\d+)'))[1]) / 65535,
     v: vector(color, 'key' + i).a,
   }));
-  const frames = Array.from({ length: length + 1 }, (_, i) => [
-    round(scale * sample(sizes, i / length)),
-    round(sample(alpha, i / length)),
-  ]);
-  return { rate, frames };
+  return {
+    rate, length: length + 1,
+    scale: channel(sizes, 1, scale, length),
+    alpha: alpha.map(({ t, v }) => [round(t * length), v]),
+  };
 }
 
 const tap = prefab('Effects/TapEffect').split('PrefabInstance:');
@@ -165,8 +226,14 @@ const stars = (path) => {
   return path.includes('OuterStar2') ? 'toucheffparts_01' : 'toucheffparts_02';
 };
 const effects = 'NoteEffects/JudgeEffectAnims/';
-const label = (name) => animation(effects + name, judge, (p) => p)
-  .map(([normal, shine]) => [normal[4], normal[6], shine[6]]);
+function label(name) {
+  const clip = animation(effects + name, judge, (p) => p);
+  const [normal, shine] = clip.sprites;
+  const scale = clip.nodes[clip.nodes[normal.node].parent].scale;
+  if (name === 'JudgeBreak') deepStrictEqual(normal.alpha, shine.alpha);
+  return { length: clip.length, scale, alpha: normal.alpha ?? clip.alpha, shine: shine.enabled };
+}
+
 const result = {
   fps,
   hold: holdParticles(),
@@ -187,12 +254,12 @@ for (const name of ['breakEffect', 'breakGrEffect', 'breakGdEffect']) {
   deepStrictEqual(animation(effects + name, perfect, () => 'hex'), result.tap);
 }
 for (const name of ['Great', 'Good']) {
-  const frames = animation('TouchEffects/touch' + name, touch, stars);
-  const tint = frames[0][0][7];
-  deepStrictEqual(frames, result.touch.map((frame) => frame.map((entry) => [...entry.slice(0, 7), tint])));
+  const clip = animation('TouchEffects/touch' + name, touch, stars);
+  const tint = clip.sprites[0].tint;
+  deepStrictEqual(clip, { ...result.touch, sprites: result.touch.sprites.map((s) => ({ ...s, tint })) });
   result.touchTint[name.toLowerCase()] = tint;
 }
 writeFileSync(new URL('../src/core/generated/effects.json', import.meta.url), JSON.stringify(result) + '\n');
-for (const [name, frames] of Object.entries(result)) {
-  if (Array.isArray(frames)) console.log(name, frames.length + ' frames');
+for (const [name, clip] of Object.entries(result)) {
+  if (clip.length) console.log(name, clip.length + ' frames');
 }

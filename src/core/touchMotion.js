@@ -79,11 +79,11 @@ function stackKey(note, number) {
 
 export function drawTouchBorders(board, slots) {
   const scale = board.settings.TouchScale ?? 1;
-  for (const { point, queue, age, headGrade } of slots.values()) {
+  for (const { point, queue, heldTime, headGrade } of slots.values()) {
     // TouchBorder.Refresh uses queue[1] and queue[2], independently of mines.
     if (queue[1]) board.touchBorders.draw(stackKey(queue[1].n, 2), point.x, point.y, 0, scale);
     if (queue[2]) board.touchBorders.draw(stackKey(queue[2].n, 3), point.x, point.y, 0, scale);
-    if (age != null) drawHoldEffect(board.effects, point, age, headGrade);
+    if (heldTime != null) drawHoldEffect(board.effects, point, heldTime, headGrade);
   }
 }
 
@@ -118,9 +118,10 @@ export function drawTouch(board, note, time, slots, entry) {
   // One HoldEffectDisplayer per sensor. Later holds don't restart a running
   // ripple. At high HS an early press can precede the appearance of the fans.
   if (held) {
-    const age = time - (note.judgement?.headTime ?? note.time);
-    if (slot.age == null || age >= slot.age) {
-      slot.age = age;
+    const start = note.judgement?.headTime ?? note.time;
+    if (slot.start == null || start <= slot.start) {
+      slot.start = start;
+      slot.heldTime = time;
       slot.headGrade = note.judgement?.headGrade;
     }
   }

@@ -165,7 +165,7 @@ function drawHold(board, n, time, angle, scale, pose) {
   }
   drawBody(key, false);
   if (n.ex) drawBody('hold_ex', true);
-  if (held) drawHoldEffect(board.effects, lanePoint(n.lane), time - n.time, n.judgement?.headGrade);
+  if (held) drawHoldEffect(board.effects, lanePoint(n.lane), time, n.judgement?.headGrade);
 }
 
 /** Reconstruct the TapDrop / HoldDrop update at an absolute chart time. */
