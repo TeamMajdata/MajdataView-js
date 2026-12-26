@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./simai": "./src/core/simai.js",
     "./chart-cache": "./src/core/chartCache.ts",
+    "./replay": "./src/replay.ts",
     "./skin": "./src/skin.ts"
   },
   "scripts": {

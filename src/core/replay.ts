@@ -132,13 +132,17 @@ export class ReplayRequestError extends Error {
 
 type ReplayRequest = { playRecordId: string; apiBase?: string };
 
+export function replayApiRoot(playRecordId: string, apiBase = '/api') {
+  if (!/^[0-9a-f]{24}$/i.test(playRecordId)) throw new ReplayRequestError(400);
+  return apiBase.replace(/\/+$/, '');
+}
+
 /** GET /api/maiscore/{scoreId}/record expects one play, never an aggregate best score. */
 export async function loadReplay(source: string | ReplayRequest, signal?: AbortSignal): Promise<ReplayEvent[]> {
   let url: string;
   if (typeof source === 'string') url = source;
   else {
-    if (!/^[0-9a-f]{24}$/i.test(source.playRecordId)) throw new ReplayRequestError(400);
-    const base = (source.apiBase ?? '/api').replace(/\/+$/, '');
+    const base = replayApiRoot(source.playRecordId, source.apiBase);
     url = `${base}/maiscore/${source.playRecordId}/record`;
   }
   const response = await fetch(url, { signal });
