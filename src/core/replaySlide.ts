@@ -139,10 +139,10 @@ function finishSlide(note: SlideNote, time: number, timing: GameTiming, fps?: nu
   return { time: resultTime(time, delay, fps), grade };
 }
 
-// SlideBase.MineCheck advances mines automatically up to their judge frame.
+// Calculate only the frames on which the autoplay queue can advance.
 // Queue advances and arrow changes have separate thresholds on a WiFi.
-function mineSteps(note: SlideNote, timing: GameTiming, fps?: number) {
-  if (!note.mine || !(timing.length > 0)) return [];
+function autoplaySteps(note: SlideNote, timing: GameTiming, fps?: number) {
+  if (!(timing.length > 0)) return [];
   const { wifi, queues } = note.slidePath;
   const count = queues[0].length;
   const { length, arrival } = timing;
@@ -159,6 +159,55 @@ function mineSteps(note: SlideNote, timing: GameTiming, fps?: number) {
     }) : threshold;
     return { time, index: area - Number(wifi), hidden: autoHiddenArrows(note.slidePath, progress + EPS) };
   });
+}
+
+// Game's automatic play runs before
+// the movement update and only starts on the frame after entering Running.
+export function autoSlide(note: SlideNote, fps: number): ReplayJudgement {
+  const timing = gameTiming(note);
+  const { arrival, length, target, wait } = timing;
+  const { wifi, bars } = note.slidePath;
+  const nextFrame = (time: number) => (Math.round(time * fps) + 1) / fps;
+  const start = Math.max(f32(note.time), f32(note.travel));
+  const enabled = nextFrame(firstSample(start, fps, (at) => at > start));
+  const cutoff = f32(arrival + f32(good / 1000));
+  const timeout = firstSample(cutoff, fps, (at) => at > cutoff);
+
+  // A zero-length path never gets a finite autoplay fraction and times out.
+  const reached = length === 0 ? Infinity : firstSample(arrival, fps, (at) =>
+    f32(length - Math.max(0, f32(arrival - at))) >= length);
+  const complete = Math.max(enabled, reached);
+  const clear = note.mine ? firstSample(target, fps, (at) => at >= target) : complete;
+
+  // MineCheck drives the same progression before Running. On a frame that
+  // crosses several areas, SingleSlideBase hides the *old* front area once,
+  // while WifiDrop uses the furthest threshold reached on that frame.
+  const steps = autoplaySteps(note, timing, fps);
+  const slideProgress: { time: number; hidden: number }[] = [];
+  for (let i = 0; i < steps.length;) {
+    const step = steps[i++];
+    const time = note.mine ? step.time : Math.max(enabled, step.time);
+    if (time >= clear || time >= timeout) break;
+    while (i < steps.length && steps[i].time <= time) i++;
+    const hidden = Math.min(bars.length, (wifi ? steps[i - 1] : step).hidden);
+    if (hidden > (slideProgress.at(-1)?.hidden ?? 0)) slideProgress.push({ time, hidden });
+  }
+  // The timeout is checked in OnPreUpdate, before Autoplay and MineCheck.
+  if (timeout <= clear) {
+    const grade = note.slidePath.queues.some((q) => q.length > 1) ? 0 : 1;
+    return { time: timeout, grade, slideProgress };
+  }
+  if (slideProgress.at(-1)?.hidden !== bars.length) slideProgress.push({ time: clear, hidden: bars.length });
+  let time = nextFrame(complete);
+  if (note.mine) {
+    // Only WiFi keeps calling Autoplay on mines. Reaching the end of the
+    // path can zero the countdown before it would otherwise finish.
+    const afterWait = resultTime(clear, wait, fps);
+    time = wifi ? Math.min(afterWait, time) : afterWait;
+  }
+  // A very short slide can jump to completion without ever requesting SFX.
+  const slideStart = !note.mine && enabled < complete ? enabled : undefined;
+  return { time, grade: 7, slideStart, slideProgress };
 }
 
 // Seek once per sensor in the path. No work is needed for unrelated notes
@@ -217,7 +266,7 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
     else slideProgress.push({ time, hidden });
   }
 
-  const steps = mineSteps(note, timing, fps);
+  const steps = note.mine ? autoplaySteps(note, timing, fps) : [];
   let stepIndex = 0;
   function autoplay(time: number) {
     let step = steps[stepIndex];
