@@ -191,6 +191,20 @@ export function noteSpeed(setting) {
 export const touchDuration = (speed) =>
   f32(f32(3.209385682) * f32(f32(speed) ** f32(-0.9549621752)));
 
+// The replay contains no scroll settings. Use NoteLoader's desktop defaults
+// for admission and ordering, independent of the current display speed.
+const appearRate = f32(0.265);
+const scaledDistance = f32(f32(1 - f32(appearRate * f32(1.225))) + f32(f32(4.8) * appearRate));
+const defaultScroll = noteSpeed(7.5);
+export function replayAppearance(n) {
+  const speed = Math.abs(f32(n.speed ?? 1));
+  const lead = n.kind.startsWith('touch') ? touchDuration(7.5 * speed)
+    : f32(scaledDistance / f32(f32(defaultScroll * speed) * appearRate));
+  // Only pooled notes use the 150 ms minimum. At the default fade offset
+  // AddSlideToQueue's appearance always precedes its fade-in.
+  return f32(f32(n.time) - (n.kind === 'slide' ? lead : Math.max(lead, f32(0.15))));
+}
+
 // HoldDrop.OnUpdate keeps the body between two distances, in 1080px disc units where the
 // judgment ring is at 480 and a note appears from 122.5:
 //   - the tail stays at 122.5 until it reaches the ring-ward end of its travel, and the end
@@ -299,7 +313,8 @@ export function hanabiTimeline(notes) {
 // NoteManager.OnPreUpdate visits pools in this order. In particular a break star
 // uses the tap pool and TouchHold resolves after Touch despite counting as Hold.
 const updateOrder = { tap: 0, star: 0, hold: 1, slide: 2, touch: 3, touchHold: 4 };
-const reportOrder = (a, b) => a.time - b.time || a.pool - b.pool || a.order - b.order;
+const reportOrder = (a, b) => a.time - b.time || a.pool - b.pool
+  || (a.appear ?? 0) - (b.appear ?? 0) || a.order - b.order;
 
 // Each entry stores a prefix count, so backwards seeks cost only a binary search.
 export function scoreTimeline(notes) {
@@ -310,7 +325,10 @@ export function scoreTimeline(notes) {
       index,
       time: judgementTime(n),
       pool: updateOrder[n.kind],
-      order: n.judgement?.order ?? index,
+      // SlideUpdater keeps a stable sort by the unquantized appearance
+      // time. A folded path reports Multiple copies in one call.
+      appear: n.kind === 'slide' ? replayAppearance(n) : 0,
+      order: n.judgement?.order ?? n.slideOrder ?? index,
       grade: n.judgement?.grade ?? 7,
       category: n.brk
         ? 4

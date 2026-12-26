@@ -1,5 +1,5 @@
 import { firstSample, frameAtOrAfter, type ReplayEvent } from './replay';
-import { noteSpeed, touchDuration } from './timeline.js';
+import { replayAppearance } from './timeline.js';
 
 /** The final held state and the consumable press edges of one Game update. */
 export class NoteFrame {
@@ -75,19 +75,6 @@ export function addReleaseFrames(seconds: number, step: number, count: number) {
   return seconds;
 }
 
-// The recording has no scroll settings. Use Game's default 7.5 speeds for
-// NoteLoader's appearance order, independently of the viewer's display speed.
-// Match CreateTap's float operations. A one-frame change in admission can
-// reverse which slots two simultaneous notes reuse and who consumes a click.
-const appearRate = f32(0.265);
-const scaledDistance = f32(f32(1 - f32(appearRate * f32(1.225))) + f32(f32(4.8) * appearRate));
-function appearance(n: TimedNote) {
-  const speed = Math.abs(f32(n.speed ?? 1));
-  const lead = n.kind.startsWith('touch') ? touchDuration(7.5 * speed)
-    : f32(scaledDistance / f32(f32(noteSpeed(7.5) * speed) * appearRate));
-  return f32(f32(n.time) - Math.max(lead, f32(0.15)));
-}
-
 /** GamePlayManager updates the active slots before admitting new notes. A
  * completed slot is the next one rented, so members of a Touch group can
  * be visited in a different order from the chart. Jump over idle frames. */
@@ -103,7 +90,7 @@ export function sampleNoteFrames<T extends TimedNote>(
   const frame = new NoteFrame(events, fps);
   const start = (Math.floor((notes[0].time - 2) * fps) + 1) / fps;
   for (const n of notes) {
-    const appear = appearance(n);
+    const appear = replayAppearance(n);
     const spawn = appear < start ? start : firstSample(appear - 0.15, fps, (at) => f32(at - appear) > f32(-0.15));
     pools[poolOf[n.kind]].pending.push({ appear, spawn, visit: create(n) });
   }

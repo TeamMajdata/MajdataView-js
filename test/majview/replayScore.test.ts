@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { indexReplay } from '../../src/core/replay';
+import { withReplay } from '../../src/core/replayChart';
 import { createScoreAccumulator, replayAccuracy } from '../../src/core/replayScore';
+import { compileChart } from '../../src/core/simai.js';
 import { scoreAt, scoreTimeline, upperBound } from '../../src/core/timeline.js';
 
 describe('replay scoring (MajdataPlay ObjectCounter)', () => {
@@ -69,6 +72,31 @@ describe('replay scoring (MajdataPlay ObjectCounter)', () => {
 });
 
 describe('score timeline', () => {
+  it('visits a later slow slide first when both time out on the same frame', () => {
+    const chart = compileChart({ first: 1, inote_1: '(120){4}1?-3[2:1],<HS*0.25>5?-7[4:1],E' }, 0);
+    const inputs = indexReplay([{ inputId: 9, time: 1.8, state: 1 }, { inputId: 9, time: 2, state: 0 }], 120);
+    const { notes } = withReplay(chart, inputs);
+    const scores = scoreTimeline(notes);
+    // Game frame 373 visits the slow Miss before the first path's LateGood.
+    expect(scores.map((e) => [e.index, e.time, e.score.combo])).toEqual([[1, 373 / 120, 0], [0, 373 / 120, 1]]);
+  });
+
+  it('counts a folded slide in one burst before a simultaneous miss on another path', () => {
+    const chart = compileChart({ first: 1, inote_1: '(120){4}1?-5[4:1]/2?-6[4:1]/1?-5[4:1],E' }, 0);
+    // A1, B1, C and B5 leave only the final A5 unpressed on both copies.
+    const inputs = indexReplay([0, 8, 16, 12].flatMap((inputId, i) => [
+      { inputId, time: 1.5 + i / 10, state: 1 as const },
+      { inputId, time: 1.56 + i / 10, state: 0 as const },
+    ]), 60);
+    const { notes } = withReplay(chart, inputs);
+    const scores = scoreTimeline(notes);
+    const at = (frame: number) => scoreAt(scores, upperBound(scores, frame / 60, (e: { time: number }) => e.time));
+    expect(at(156).counts).toEqual([0, 0, 0, 0, 0]);
+    // SlideBase.End reports LateGood with Multiple=2, then Miss with Multiple=1.
+    expect(at(157)).toMatchObject({ counts: [0, 0, 3, 0, 0], combo: 0, maxCombo: 2, dxScore: 0, comboState: 0 });
+    expect(at(157).deluxe).toBeCloseTo(100 / 3);
+  });
+
   it('uses the actual report order when a recycled lane slot finishes before a simultaneous miss', () => {
     const scores = scoreTimeline([
       { kind: 'star', judgement: { time: 13, grade: 0, order: 2 } },
