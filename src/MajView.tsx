@@ -139,6 +139,8 @@ export interface MajViewProps {
   replayApiBase?: string;
   /** 宿主提供的回放地址，返回 JSON 或 application/octet-stream。 */
   replayUrl?: string;
+  /** 按指定的 Game 更新频率（Hz）重算回放。省略时使用输入事件时间，与播放倍速无关。 */
+  replayFrameRate?: number;
   /** 回放不存在或下载、解析失败时触发。不会自动切换为全 Perfect 预览。 */
   onReplayError?: (error: Error) => void;
   /** 音乐（mp3）的地址 */
@@ -226,7 +228,7 @@ export default function MajView(props: MajViewProps) {
 
 function Player({
   chartUrl, chartText, trackUrl, videoUrl, title, artist, level, cover, onCoverError,
-  replay, replayUrl, playRecordId, replayApiBase, onReplayError,
+  replay, replayUrl, playRecordId, replayApiBase, replayFrameRate, onReplayError,
   skinBase, settingsKey, mediaSession = true, active = true, jump, onMarkRange, onTime,
   settingsOpen: settingsOpenProp, onSettingsOpenChange, controlsHost, settingsHost, seekTo, command,
   onPlayingChange, showControls = true, showTimeline = false, timelineHost, showAnalyzer = false,
@@ -270,6 +272,8 @@ function Player({
   chartTextRef.current = chartText;
   const onReplayErrorRef = useRef(onReplayError);
   onReplayErrorRef.current = onReplayError;
+  const replayFrameRateRef = useRef(replayFrameRate);
+  replayFrameRateRef.current = replayFrameRate;
   const playRequest = useMemo(() => playRecordId == null ? null
     : { playRecordId, apiBase: replayApiBase }, [playRecordId, replayApiBase]);
   const replayRequest = replay == null ? replayUrl ?? playRequest : null;
@@ -625,6 +629,17 @@ function Player({
     else setTimeout(run, 400);
   }, [prepareTrack]);
 
+  const failReplay = useCallback((cause: unknown) => {
+    const error = cause instanceof Error ? cause : new Error(String(cause));
+    dropTransport();
+    setPlaying(false);
+    chartRef.current = null;
+    setChart(null);
+    setError({ replay: true, detail: error.message });
+    setStatus('error');
+    onReplayErrorRef.current?.(error);
+  }, [dropTransport]);
+
   // 换谱面或难度时重新加载：谱面不等渲染器，拿到就开始在后台准备音乐
   useEffect(() => {
     const controller = new AbortController();
@@ -665,13 +680,9 @@ function Player({
           try {
             const events = replay != null ? decodeReplay(replay) : await loadReplay(replayRequest!, signal);
             if (signal.aborted) return;
-            compiled = withReplay(compiled, indexReplay(events));
+            compiled = withReplay(compiled, indexReplay(events, replayFrameRateRef.current));
           } catch (cause) {
-            if (signal.aborted) return;
-            const error = cause instanceof Error ? cause : new Error(String(cause));
-            setError({ replay: true, detail: error.message });
-            setStatus('error');
-            onReplayErrorRef.current?.(error);
+            if (!signal.aborted) failReplay(cause);
             return;
           }
         }
@@ -693,22 +704,30 @@ function Player({
     }
     void load();
     return () => controller.abort();
-  }, [chartUrl, level, replay, replayRequest, dropTransport, prepareTrack, scheduleTrack, reloadKey, allowEmptyChart]);
+  }, [chartUrl, level, replay, replayRequest, dropTransport, failReplay, prepareTrack, scheduleTrack, reloadKey, allowEmptyChart]);
 
   /**
    * 编辑器里每敲一下都要更新画面：只重编译并热换谱面。
    * 不重载音频、不回到开头、不动播放位置；编译失败（半句话）就保留上一版。
    */
-  const hotChartRef = useRef(chartText);
+  const hotChartRef = useRef({ chartText, replayFrameRate });
   useEffect(() => {
-    if (chartText === undefined || hotChartRef.current === chartText) return;
-    hotChartRef.current = chartText;
+    const textChanged = chartText !== undefined && hotChartRef.current.chartText !== chartText;
+    const samplingChanged = !Object.is(hotChartRef.current.replayFrameRate, replayFrameRate);
+    hotChartRef.current = { chartText, replayFrameRate };
+    if (!textChanged && !samplingChanged) return;
+    const current = chartRef.current;
+    if (!textChanged && !current?.replay) {
+      // A pending download uses the latest rate. Retry a failed initial rate.
+      if (error.replay) setReloadKey((value) => value + 1);
+      return;
+    }
     /**
      * 还没有成功编译过一版（第一版就编译失败，比如编辑器里刚敲了半句话）：
      * 这里必须能把状态救回来，否则 chartRef 一直是 null，
      * 后面再怎么改文本都会被下面的 return 挡住、永远停在错误态。
      */
-    if (!chartRef.current) {
+    if (!current && textChanged) {
       try {
         compileForView(chartText, level, allowEmptyChart);
       } catch (err) {
@@ -719,16 +738,28 @@ function Player({
       setReloadKey((value) => value + 1);
       return;
     }
-    let compiled: Chart;
-    try {
-      compiled = compileForView(chartText, level, allowEmptyChart);
-      if (chartRef.current.replay) compiled = withReplay(compiled, chartRef.current.replay);
-      setTextError(null);
-    } catch (err) {
-      // 画面保留上一版，但要让用户知道现在这份文本编译不过
-      logger.current.error?.('majview', '谱面编译失败，保留上一版', err, { length: chartText.length, level });
-      setTextError((err as Error).message);
-      return;
+    if (!current) return;
+    let compiled = current;
+    if (textChanged) {
+      try {
+        compiled = compileForView(chartText, level, allowEmptyChart);
+        setTextError(null);
+      } catch (err) {
+        // 画面保留上一版，但要让用户知道现在这份文本编译不过
+        logger.current.error?.('majview', '谱面编译失败，保留上一版', err, { length: chartText.length, level });
+        setTextError((err as Error).message);
+        return;
+      }
+    }
+    if (current.replay) {
+      // Resample the same physical IO at the current media time, without a second download.
+      try {
+        const inputs = samplingChanged ? indexReplay(current.replay.events, replayFrameRate) : current.replay;
+        compiled = withReplay(compiled, inputs);
+      } catch (cause) {
+        failReplay(cause);
+        return;
+      }
     }
     chartRef.current = compiled;
     beginRef.current = chartStart(compiled);
@@ -756,7 +787,7 @@ function Player({
       // 还没有音频：总长先由谱面决定
       setDuration(chartDuration(compiled));
     }
-  }, [chartText, level, allowEmptyChart, playing, syncVideo, frame]);
+  }, [chartText, level, allowEmptyChart, replayFrameRate, error.replay, failReplay, playing, syncVideo, frame]);
 
   // 连击跳转按结算顺序定位。回放断连时也能跳到第 n 个音符。
   const scores = useMemo(() => chart ? scoreTimeline(chart.notes) as { time: number }[] : [], [chart]);

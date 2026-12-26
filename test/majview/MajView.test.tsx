@@ -246,3 +246,46 @@ it('uses the selected replay speed when idle audio preloading finishes', async (
     load.mockRestore();
   }
 });
+
+it('rejudges a recording at the selected Game update rate without refetching or seeking', async () => {
+  const recorded = [{ version: 1, inputId: 128, state: 1, timestampMs: 1155 }];
+  const request = vi.fn(async () => Response.json({ records: recorded }));
+  vi.stubGlobal('fetch', request);
+  const show = (replayFrameRate?: number, chartText = '&first=1.007\n&inote_1=(120){4}1,') => act(async () =>
+    root.render(<MajView {...props} chartText={chartText} replayUrl="/session" replayFrameRate={replayFrameRate}
+      seekTo={{ key: 1, seconds: 0.6 }} />));
+  const result = () => board.setChart.mock.lastCall![0].notes[0].judgement;
+  await show();
+  expect(result()).toMatchObject({ time: 1.155, grade: 1 });
+  await show(120);
+  expect(result()).toMatchObject({ time: 139 / 120, grade: 0 });
+  expect(board.render).toHaveBeenLastCalledWith(0.6);
+  await show(60, '&first=1.155\n&inote_1=(120){4}1,');
+  expect(result()).toMatchObject({ time: 70 / 60, grade: 7 });
+  await show();
+  expect(result()).toMatchObject({ time: 1.155, grade: 1 });
+  expect(request).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it('uses the most recent update rate after a pending download and recovers invalid rates', async () => {
+  let resolve!: (response: Response) => void;
+  const request = vi.fn(() => new Promise<Response>((done) => { resolve = done; }));
+  vi.stubGlobal('fetch', request);
+  const onReplayError = vi.fn();
+  const show = (replayFrameRate: number) => act(async () =>
+    root.render(<MajView {...props} replayUrl="/session" replayFrameRate={replayFrameRate} onReplayError={onReplayError} />));
+  await show(60);
+  await show(120);
+  expect(request).toHaveBeenCalledOnce();
+  await act(async () => resolve(Response.json({ records: replay })));
+  expect(board.setChart.mock.lastCall![0].replay.frameRate).toBe(120);
+  await show(-1);
+  expect(onReplayError).toHaveBeenCalledOnce();
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('帧率');
+  expect(container.querySelector('.majview-replay')).toBeNull();
+  await show(240);
+  await act(async () => resolve(Response.json({ records: replay })));
+  expect(board.setChart.mock.lastCall![0].replay.frameRate).toBe(240);
+  expect(container.querySelector('[role="status"]')).toBeNull();
+});
