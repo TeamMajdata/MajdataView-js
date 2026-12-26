@@ -289,3 +289,42 @@ it('uses the most recent update rate after a pending download and recovers inval
   expect(board.setChart.mock.lastCall![0].replay.frameRate).toBe(240);
   expect(container.querySelector('[role="status"]')).toBeNull();
 });
+
+it.each(['resample', 'replace'])('keeps pending audio only for the same replay (%s)', async (change) => {
+  vi.stubGlobal('AudioContext', class {
+    async resume() {}
+    close() {}
+  });
+  let ready!: (transport: Transport) => void;
+  const pending = new Promise<Transport>((resolve) => { ready = resolve; });
+  const load = vi.spyOn(Transport, 'load').mockReturnValue(pending);
+  const audio = {
+    start: vi.fn(), setChart: vi.fn(), move: vi.fn(), setFirstOffset: vi.fn(),
+    dispose: vi.fn(), events: [], samples: {}, time: 0, duration: 10, rate: 1,
+  };
+  const show = (replayFrameRate?: number, data = replay) => act(async () => root.render(
+    <MajView {...props} judgeArea replay={data} replayFrameRate={replayFrameRate} command={{ type: 'playPause', key: 1 }} />,
+  ));
+  try {
+    await show();
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('加载音乐');
+    if (change === 'replace') {
+      await show(120, replay.slice(0, 2));
+      await act(async () => ready(audio as unknown as Transport));
+      expect(audio.dispose).toHaveBeenCalledOnce();
+      expect(audio.start).not.toHaveBeenCalled();
+      expect(board.setChart.mock.lastCall![0].replay.events).toHaveLength(2);
+      return;
+    }
+    await show(120);
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('加载音乐');
+    await act(async () => ready(audio as unknown as Transport));
+    expect(load).toHaveBeenCalledOnce();
+    expect(audio.setChart.mock.lastCall![0].replay.frameRate).toBe(120);
+    expect(audio.start).toHaveBeenCalledOnce();
+    expect(audio.dispose).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  } finally {
+    load.mockRestore();
+  }
+});

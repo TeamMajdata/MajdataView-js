@@ -285,7 +285,7 @@ function Player({
   showAnalysisRef.current = showTimeline || showAnalyzer;
   const transportRef = useRef<Transport | null>(null);
   // 后台准备音乐的进度：打开页面就开始下载解码，点播放时多半已经好了
-  const trackRef = useRef<{ chart: Chart; controller: AbortController; promise: Promise<Transport | null> } | null>(null);
+  const trackRef = useRef<{ controller: AbortController; promise: Promise<Transport | null> } | null>(null);
   // 还没有音乐时（或下载中）拖动时间轴的位置
   const previewTimeRef = useRef(0);
   const [settings, setSettings] = useState(() => loadSettings(settingsKey));
@@ -575,20 +575,21 @@ function Player({
     spectrumWorkerRef.current = null;
   }, []);
 
-  /** 下载并解码音乐、准备音效；同一个谱面只做一次。失败时返回 null，下次点播放再试 */
+  /** 每次切换曲目或回放时由 dropTransport 取消。原地重判和编辑复用同一次解码。 */
   const prepareTrack = useCallback((target: Chart) => {
-    if (trackRef.current?.chart === target) return trackRef.current.promise;
-    trackRef.current?.controller.abort();
+    if (trackRef.current) return trackRef.current;
     // 还没有用户操作时创建的 AudioContext 处于暂停状态，但已经可以解码；点播放时再 resume
     contextRef.current ??= new AudioContext({ latencyHint: 'interactive' });
     const context = contextRef.current;
     const controller = new AbortController();
     const promise = Transport.load(context, trackUrl, target, settingsRef.current, controller.signal, skinBase)
       .then((transport) => {
-        if (controller.signal.aborted || target !== chartRef.current) {
+        const current = chartRef.current;
+        if (controller.signal.aborted || !current) {
           transport.dispose();
           return null;
         }
+        if (target !== current) transport.setChart(current);
         transport.setFirstOffset(firstOffsetRef.current);
         transport.move(previewTimeRef.current, rateRef.current);
         transportRef.current = transport;
@@ -616,14 +617,14 @@ function Player({
         if (trackRef.current?.controller === controller) trackRef.current = null;
         return null;
       });
-    trackRef.current = { chart: target, controller, promise };
-    return promise;
+    trackRef.current = { controller, promise };
+    return trackRef.current;
   }, [trackUrl, analyzeTrack, skinBase]);
 
   /** 谱面出来后再等浏览器空闲才准备音乐：先保证画面，别让 2MB 音频和皮肤/谱面抢带宽 */
-  const scheduleTrack = useCallback((target: Chart, signal: AbortSignal) => {
+  const scheduleTrack = useCallback((signal: AbortSignal) => {
     const run = () => {
-      if (!signal.aborted && chartRef.current === target) void prepareTrack(target);
+      if (!signal.aborted && chartRef.current) prepareTrack(chartRef.current);
     };
     if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 2500 });
     else setTimeout(run, 400);
@@ -694,7 +695,7 @@ function Player({
         setChart(compiled);
         setDuration(chartDuration(compiled));
         // 音乐晚一点再准备：先让画面出来，别和谱面、皮肤抢带宽（点播放时会立刻准备）
-        scheduleTrack(compiled, signal);
+        scheduleTrack(signal);
       } catch (err) {
         if (signal.aborted) return;
         setError({ detail: (err as Error).message });
@@ -849,7 +850,7 @@ function Player({
   useEffect(() => {
     if (!boardReady || !chart) return;
     boardRef.current?.setChart(chart, settingsRef.current);
-    setStatus('ready');
+    setStatus((previous) => previous === 'buffering' ? previous : 'ready');
     frame();
   }, [boardReady, chart, frame]);
 
@@ -967,8 +968,9 @@ function Player({
       // 后台还没准备完（或者上次失败了）：等它好，期间显示“正在加载音乐”
       setError({});
       setStatus('buffering');
-      transport = await prepareTrack(target);
-      if (target !== chartRef.current) return;
+      const pending = prepareTrack(target);
+      transport = await pending.promise;
+      if (pending.controller.signal.aborted) return;
       if (!transport) {
         // 保持可以播放，提示用户再点一次重试
         setError({ track: true });
