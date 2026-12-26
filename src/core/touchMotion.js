@@ -4,7 +4,7 @@ import { clamp, sensorPoint } from './geometry.js';
 import { drawBreak, variant } from './noteStyle.js';
 import { firstSample, sensorId } from './replay';
 import { createSpriteMesh, setSpriteFrame } from './spriteMaterial.js';
-import { touchDuration } from './timeline.js';
+import { gameFrameRate, touchDuration } from './timeline.js';
 
 const f32 = Math.fround;
 const headIgnore = f32(15 * f32(1 / 60));
@@ -121,7 +121,7 @@ export function drawTouch(board, note, time, slots, entry) {
   }
   if (!pose) return;
   register(slot.queue, entry);
-  const fps = board.chart?.replay?.frameRate ?? board.chart?.autoplayFrameRate;
+  const fps = gameFrameRate(board.chart);
   // A mine skips BodyCheck. Only MineHeadCheck can change its fan material,
   // and autoplay can judge its head before that check ever runs.
   const body = hold && (note.mine ? held : bodyStarted(note, time, fps));

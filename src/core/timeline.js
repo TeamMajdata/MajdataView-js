@@ -23,6 +23,8 @@ const FRAME = 1 / 60;
 
 const CLOCK_COUNT = 4;
 const judgementTime = (n) => n.judgement?.time ?? n.end;
+// A recording with no known frame rate must stay on its exact input times.
+export const gameFrameRate = (chart) => chart?.replay ? chart.replay.frameRate : chart?.autoplayFrameRate;
 const hit = (grade = 7) => grade > 0 && grade < 14;
 
 // Leave room for the longest Break and Hanabi clips, even on a late replay judgement.
@@ -87,14 +89,23 @@ export function soundEvents(chart) {
     const long = (n.kind === 'hold' || n.kind === 'touchHold') && n.end - n.time >= FRAME;
     if (long) add(n.end, 'answer');
     if (n.kind === 'touchHold') {
-      // TouchHoldDrop.BodyCheck keeps requesting the riser after a successful
-      // head until End(). Only a recovered miss depends on the held spans.
-      if (long && (!result || (result.headGrade != null && hit(result.headGrade)))) {
-        const start = result?.headTime ?? n.time;
-        if (time > start) add(start, 'touchHold_riser', time - start);
-      } else if (long) {
-        for (const span of result.held ?? []) {
-          if (span.end > span.start) add(span.start, 'touchHold_riser', span.end - span.start);
+      if (chart.autoplayFrameRate && result) {
+        // Enable autoplay plays a separate head sound. The visual firework
+        // still belongs to End, and the riser starts on the next body check.
+        tap(result.headTime, result.headGrade, n);
+        if (n.firework && hit(result.headGrade)) add(result.headTime, 'hanabi');
+        const start = result.riserStart;
+        if (start != null && start < time) add(start, 'touchHold_riser', time - start);
+      } else {
+        // TouchHoldDrop.BodyCheck keeps requesting the riser after a successful
+        // head until End(). Only a recovered miss depends on the held spans.
+        if (long && (!result || (result.headGrade != null && hit(result.headGrade)))) {
+          const start = result?.headTime ?? n.time;
+          if (time > start) add(start, 'touchHold_riser', time - start);
+        } else if (long) {
+          for (const span of result.held ?? []) {
+            if (span.end > span.start) add(span.start, 'touchHold_riser', span.end - span.start);
+          }
         }
       }
       tap(time, grade);

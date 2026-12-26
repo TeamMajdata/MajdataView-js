@@ -3,7 +3,7 @@ import { laneAngle, lanePoint } from './geometry.js';
 import { drawBreak, drawShine, exTint, NOTE_APPEAR_RATE, variant } from './noteStyle.js';
 import { firstSample } from './replay';
 import { starSpin } from './slideMotion.js';
-import { holdSpan } from './timeline.js';
+import { gameFrameRate, holdSpan } from './timeline.js';
 
 const f32 = Math.fround;
 const inner = f32(1.225), outer = f32(4.8);
@@ -72,7 +72,7 @@ function drawLines(board, n, time, speed, angle, radius, scaling, star) {
     // If a reverse Tap has already crossed the inner circle on this line's
     // first frame, EachLineDrop stays in Scaling even as the Tap runs on.
     if (n.kind !== 'hold' && radius < 122.5) {
-      const fps = board.chart?.replay?.frameRate;
+      const fps = gameFrameRate(board.chart);
       const first = fps ? firstSample(appear - 0.15, fps, (at) => admitted(at, appear)) : appear - 0.15;
       const start = distance(f32(f32(first) - f32(n.time)), f32(speed));
       if (f32(f32(start * rate) + initial) <= f32(0.3)) return;
@@ -91,7 +91,7 @@ function drawTap(board, n, time, speed, angle, radius, scale, star) {
   const suffix = !n.double ? style : n.mine ? (n.brk ? '_break_double_mine' : '_double_mine') : style + '_double';
   const rotating = n.rotate || (isHead(n) && n.spinLength != null && n.spinPeriod != null);
   const rotation = angle + (rotating
-    ? starSpin(n, time - n.time, speed, NOTE_APPEAR_RATE, board.chart?.replay?.frameRate) : 0);
+    ? starSpin(n, time - n.time, speed, NOTE_APPEAR_RATE, gameFrameRate(board.chart)) : 0);
   if (n.brk) drawBreak(board.notes, base + suffix, p.x, p.y, rotation, scale, scale, 1, time);
   else board.notes.draw(base + suffix, p.x, p.y, rotation, scale);
   if (n.ex) {
@@ -135,7 +135,7 @@ function bodyStarted(n, time, fps) {
 function drawHold(board, n, time, angle, scale, pose) {
   const { center, size, endVisible } = pose;
   const held = heldAt(n, time);
-  const body = n.mine ? held : bodyStarted(n, time, board.chart?.replay?.frameRate);
+  const body = n.mine ? held : bodyStarted(n, time, gameFrameRate(board.chart));
   const base = 'hold' + variant(n);
   const state = held ? base + '_on' : 'hold_off';
   const key = body && board.skin.holdSlices[state] ? state : base;
@@ -190,7 +190,7 @@ export function drawLaneNote(board, n, time, speed, entry) {
   const factor = (hold ? board.settings?.HoldScale : board.settings?.TapScale) ?? 1;
   const scale = growth * factor;
   if (scale <= 0) return;
-  const pose = hold ? holdPose(n, time, scroll, elapsed, head, scaling, factor, board.chart?.replay?.frameRate) : null;
+  const pose = hold ? holdPose(n, time, scroll, elapsed, head, scaling, factor, gameFrameRate(board.chart)) : null;
   const radius = pose ? pose.radius : scaling ? 122.5 : head * 100;
   const headStar = n.kind === 'star' || (n.slideHead && n.spinLength != null && n.spinPeriod != null);
   const star = headStar || n.star;

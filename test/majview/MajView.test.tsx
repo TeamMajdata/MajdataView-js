@@ -125,7 +125,8 @@ it('uses provided IO in preference to a URL, rejudges live edits and returns to 
   expect(initial.notes[0].judgement.grade).toBe(10);
 
   await render({ replay: null });
-  expect(board.setChart.mock.lastCall![0].notes[0].judgement).toBeUndefined();
+  expect(board.setChart.mock.lastCall![0].notes[0].judgement).toEqual({ time: -1 / 60, grade: 7 });
+  expect(board.setChart.mock.lastCall![0].replay).toBeUndefined();
   expect(container.querySelector('.majview-replay')).toBeNull();
   expect(create).toHaveBeenCalledOnce();
 });
@@ -214,7 +215,35 @@ it('jumps to the new play when the source and jump change together', async () =>
   await act(async () => root.render(
     <MajView {...props} jump={{ kind: 'combo', value: 3, key: 2 }} />,
   ));
-  expect(board.render.mock.lastCall![0]).toBeCloseTo(1.001);
+  // Game autoplay reports the third hit on frame 59, before the 1 s target.
+  expect(board.render.mock.lastCall![0]).toBeCloseTo(59 / 60 + 0.001);
+});
+
+it('resamples autoplay in place without changing IO timing or enabling replay feedback', async () => {
+  const show = (autoplayFrameRate: number, data?: typeof replay) => act(async () => root.render(
+    <MajView {...props} chartText={'&first=1.007\n&inote_1=(120){4}1,'}
+      replay={data} autoplayFrameRate={autoplayFrameRate} />,
+  ));
+  await show(60);
+  const original = board.setChart.mock.lastCall![0];
+  expect(original.notes[0].time).toBe(1.007);
+  expect(original.notes[0].judgement.time).toBe(1);
+  await show(120);
+  const sampled = board.setChart.mock.lastCall![0];
+  expect(sampled.autoplayFrameRate).toBe(120);
+  expect(sampled.notes[0].time).toBe(1.007);
+  expect(sampled.notes[0].judgement.time).toBe(119 / 120);
+  expect(original.notes[0].judgement.time).toBe(1);
+  expect(sampled.replay).toBeUndefined();
+  expect(container.querySelector('.majview-replay')).toBeNull();
+  await show(120, replay);
+  const actual = board.setChart.mock.lastCall![0];
+  expect(actual.autoplayFrameRate).toBeUndefined();
+  expect(actual.notes[0].judgement.time).toBeCloseTo(1.157, 9);
+  expect(actual.notes[0].judgement.grade).toBe(0);
+  await show(240, replay);
+  expect(board.setChart.mock.lastCall![0]).toBe(actual);
+  expect(create).toHaveBeenCalledOnce();
 });
 
 it('rewinds to the new lead-in on a simultaneous local replay switch and stop', async () => {

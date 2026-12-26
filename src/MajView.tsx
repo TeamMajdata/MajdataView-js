@@ -27,7 +27,7 @@ import { createPerf, perfForced } from './core/perf.js';
 import { loadChartText } from './core/chartCache';
 import { VideoSync } from './core/videoSync';
 import { decodeReplay, indexReplay, loadReplay, type ReplayData, type ReplayInputs } from './core/replay';
-import { withReplay } from './core/replayChart';
+import { withAutoplay, withReplay } from './core/replayChart';
 import { clamp } from './core/geometry.js';
 import { loadSettings, saveSettings, type ViewSettings } from './core/settings';
 import MajViewSettings from './MajViewSettings';
@@ -48,7 +48,7 @@ function mark(name: string) {
   }
 }
 
-type Chart = ReturnType<typeof compileChart> & { replay?: ReplayInputs };
+type Chart = ReturnType<typeof compileChart> & { replay?: ReplayInputs; autoplayFrameRate?: number };
 /** loading：加载谱面；ready：可以播放；buffering：第一次播放，正在下载音乐；error：失败 */
 type Status = 'loading' | 'ready' | 'buffering' | 'error';
 
@@ -141,6 +141,8 @@ export interface MajViewProps {
   replayUrl?: string;
   /** 按指定的 Game 更新频率（Hz）重算回放。省略时使用输入事件时间，与播放倍速无关。 */
   replayFrameRate?: number;
+  /** 自动预览按 Game 更新帧结算，默认 60 Hz。传入回放时忽略此项。 */
+  autoplayFrameRate?: number;
   /** 回放不存在或下载、解析失败时触发。不会自动切换为全 Perfect 预览。 */
   onReplayError?: (error: Error) => void;
   /** 音乐（mp3）的地址 */
@@ -228,7 +230,7 @@ export default function MajView(props: MajViewProps) {
 
 function Player({
   chartUrl, chartText, trackUrl, videoUrl, title, artist, level, cover, onCoverError,
-  replay, replayUrl, playRecordId, replayApiBase, replayFrameRate, onReplayError,
+  replay, replayUrl, playRecordId, replayApiBase, replayFrameRate, autoplayFrameRate = 60, onReplayError,
   skinBase, settingsKey, mediaSession = true, active = true, jump, onMarkRange, onTime,
   settingsOpen: settingsOpenProp, onSettingsOpenChange, controlsHost, settingsHost, seekTo, command,
   onPlayingChange, showControls = true, showTimeline = false, timelineHost, showAnalyzer = false,
@@ -274,6 +276,8 @@ function Player({
   onReplayErrorRef.current = onReplayError;
   const replayFrameRateRef = useRef(replayFrameRate);
   replayFrameRateRef.current = replayFrameRate;
+  const autoplayFrameRateRef = useRef(autoplayFrameRate);
+  autoplayFrameRateRef.current = autoplayFrameRate;
   const playRequest = useMemo(() => playRecordId == null ? null
     : { playRecordId, apiBase: replayApiBase }, [playRecordId, replayApiBase]);
   const replayRequest = replay == null ? replayUrl ?? playRequest : null;
@@ -686,7 +690,7 @@ function Player({
             if (!signal.aborted) failReplay(cause);
             return;
           }
-        }
+        } else compiled = withAutoplay(compiled, autoplayFrameRateRef.current);
         mark('majview:chart-compiled');
         chartRef.current = compiled;
         previewTimeRef.current = chartStart(compiled);
@@ -711,18 +715,19 @@ function Player({
    * 编辑器里每敲一下都要更新画面：只重编译并热换谱面。
    * 不重载音频、不回到开头、不动播放位置；编译失败（半句话）就保留上一版。
    */
-  const hotChartRef = useRef({ chartText, replayFrameRate });
+  const hotChartRef = useRef({ chartText, replayFrameRate, autoplayFrameRate });
   useEffect(() => {
     const textChanged = chartText !== undefined && hotChartRef.current.chartText !== chartText;
     const samplingChanged = !Object.is(hotChartRef.current.replayFrameRate, replayFrameRate);
-    hotChartRef.current = { chartText, replayFrameRate };
-    if (!textChanged && !samplingChanged) return;
+    const autoChanged = !Object.is(hotChartRef.current.autoplayFrameRate, autoplayFrameRate);
+    hotChartRef.current = { chartText, replayFrameRate, autoplayFrameRate };
     const current = chartRef.current;
-    if (!textChanged && !current?.replay) {
+    if (!textChanged && !current) {
       // A pending download uses the latest rate. Retry a failed initial rate.
-      if (error.replay) setReloadKey((value) => value + 1);
+      if (samplingChanged && error.replay) setReloadKey((value) => value + 1);
       return;
     }
+    if (!textChanged && !(current?.replay ? samplingChanged : autoChanged)) return;
     /**
      * 还没有成功编译过一版（第一版就编译失败，比如编辑器里刚敲了半句话）：
      * 这里必须能把状态救回来，否则 chartRef 一直是 null，
@@ -761,7 +766,7 @@ function Player({
         failReplay(cause);
         return;
       }
-    }
+    } else compiled = withAutoplay(compiled, autoplayFrameRate);
     chartRef.current = compiled;
     beginRef.current = chartStart(compiled);
     setBegin(beginRef.current);
@@ -788,7 +793,7 @@ function Player({
       // 还没有音频：总长先由谱面决定
       setDuration(chartDuration(compiled));
     }
-  }, [chartText, level, allowEmptyChart, replayFrameRate, error.replay, failReplay, playing, syncVideo, frame]);
+  }, [chartText, level, allowEmptyChart, replayFrameRate, autoplayFrameRate, error.replay, failReplay, playing, syncVideo, frame]);
 
   // 连击跳转按结算顺序定位。回放断连时也能跳到第 n 个音符。
   const scores = useMemo(() => chart ? scoreTimeline(chart.notes) as { time: number }[] : [], [chart]);

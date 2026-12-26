@@ -31,7 +31,7 @@ function render(notes: Note[], time: number, options: { skin?: object; fps?: num
   const board = {
     skin: options.skin ?? atlas.sprites,
     settings: { NoteSpeed: 75, TouchSpeed: 75, TouchScale: options.scale ?? 1 },
-    chart: { replay: { frameRate: options.fps }, autoplayFrameRate: options.auto },
+    chart: options.auto ? { autoplayFrameRate: options.auto } : { replay: { frameRate: options.fps } },
     touches: recorder(), touchBorders: recorder(), holdBorders: recorder(), effects: recorder(), judges: recorder(),
   };
   const slots = new Map();
