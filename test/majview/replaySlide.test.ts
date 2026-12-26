@@ -93,6 +93,11 @@ describe('Game slide replay', () => {
     const finish = (time: number) => judgeSlide(slide('1-3'), indexReplay([down(9, 1), down(2, time)]));
     expect(finish(2.918).time).toBeCloseTo(2.918 + 0.182);
     expect(finish(2.919).time).toBeCloseTo(2.919 + 0.05);
+    // SlideCheck computes its own cutoff from the rounded travel and length.
+    const shifted = { ...slide('1-3'), time: 98.135, travel: 98.672, end: 98.866 };
+    const at = (time: number) => judgeSlide(shifted, indexReplay([down(9, 98.7), down(2, time)]));
+    expect(at(99.465).grade).toBe(1);
+    expect(at(99.466).grade).toBe(0);
   });
 
   it('checks the full connected path as one queue, clamping the final arrow count', () => {
@@ -138,6 +143,7 @@ describe('Game slide replay', () => {
     expect(avoided).toMatchObject({ grade: 7, time: 2.5 });
     expect(avoided.slideProgress?.map((e) => e.hidden)).toEqual([4, 7, 12, 16, 19]);
     expect(avoided.slideStart).toBeUndefined();
+    expect(judgeSlide(mine, indexReplay([down(4, 2.348)])).grade).toBe(7);
     const triggered = judgeSlide(mine, indexReplay([down(4, 2.2)]));
     expect(triggered.grade).toBe(14);
     expect(triggered.slideProgress?.at(-1)).toEqual({ time: 2.2, hidden: 19 });

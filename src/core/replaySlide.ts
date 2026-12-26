@@ -119,7 +119,10 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
   const length = note.end - note.travel;
   const wait = length * slideConst;
   const target = note.end - wait;
-  const deadline = note.mine ? target : note.end + GOOD_WINDOW;
+  // SlideCheck rounds the start and length separately before testing timeout.
+  // Keep this comparison distinct from the exact media time used for seeking.
+  const arrival = f32(f32(note.travel) + f32(length));
+  const cutoff = f32(arrival + f32(good / 1000));
   const held = new Uint8Array(33);
   for (let id = 0; id < held.length; id++) {
     const changes = inputs.byInput[id];
@@ -141,7 +144,7 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
   let stepIndex = 0;
   let eventIndex = lowerBound(inputs.events, open, eventTime);
   let time = open;
-  while (Number.isFinite(time) && time <= deadline + EPS) {
+  while (Number.isFinite(time) && (note.mine ? time < target : f32(time) <= cutoff)) {
     const step = steps[stepIndex];
     if (step && step.time <= time) {
       for (const queue of queues) {
@@ -176,5 +179,5 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
   }
   // TooLateJudge grants LateGood if only the final area is missing.
   const grade = queues.some((queue) => remaining(queue) > 1) ? 0 : 1;
-  return { time: deadline, grade, slideStart, slideProgress };
+  return { time: note.end + GOOD_WINDOW, grade, slideStart, slideProgress };
 }
