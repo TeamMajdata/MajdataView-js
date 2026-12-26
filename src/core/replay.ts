@@ -6,13 +6,13 @@ export type GameIORecord = InputFields & (
   | { timestampTicks: number; timestampMs?: never }
 );
 export interface OnlinePlayRecord {
-  playRecordId: string;
+  play_record_id: string;
   records: readonly GameIORecord[];
 }
 
 export type ReplayData =
   | readonly GameIORecord[]
-  | { playRecordId?: string; records: readonly GameIORecord[] | null }
+  | { play_record_id?: string; records: readonly GameIORecord[] | null }
   | ArrayBuffer
   | Uint8Array;
 
@@ -199,14 +199,12 @@ export async function readReplayJson(response: Response) {
   }
 }
 
-type ScoreIdentity = { id?: string; playRecordId?: string; hasRecord?: boolean; modifications?: unknown[] };
+type ScoreIdentity = { id?: string; hasRecord?: boolean; modifications?: unknown[] };
 
 /** A best score can mix several plays. Only an individual score names a recording. */
 export function isIndividualPlay(score: ScoreIdentity | null) {
-  if (typeof score?.id !== 'string' || !score.id || score.modifications != null) return false;
-  // The current API uses id + hasRecord. Older builds repeat id as playRecordId.
-  if (score.playRecordId == null) return typeof score.hasRecord === 'boolean';
-  return typeof score.playRecordId === 'string' && score.playRecordId.toLowerCase() === score.id.toLowerCase();
+  return typeof score?.id === 'string' && score.id.length > 0
+    && score.modifications == null && typeof score.hasRecord === 'boolean';
 }
 
 /** Shared by the player and the score check. */
@@ -217,9 +215,8 @@ export async function lookupReplay(playRecordId: string, apiBase?: string, signa
   const score = await readReplayJson(result);
   signal?.throwIfAborted();
   if (!isIndividualPlay(score) || score.id.toLowerCase() !== playRecordId.toLowerCase()) {
-    throw Error('请从最佳成绩的 modifications 中选择一次游玩的 playRecordId');
+    throw Error('请从最佳成绩的 modifications 中选择一次游玩的 play_record_id');
   }
-  // Older APIs omit this flag. Only an explicit false rules out a recording.
   if (score.hasRecord === false) throw new ReplayRequestError(404);
   if (!score.chartId || !score.levelHash) throw Error('成绩缺少谱面或难度信息');
 
@@ -245,8 +242,8 @@ export async function loadReplay(source: string | ReplayRequest, signal?: AbortS
   const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   const data = type === 'application/octet-stream' ? await response.arrayBuffer() : await readReplayJson(response);
   signal?.throwIfAborted();
-  if (typeof source !== 'string' && (typeof data?.playRecordId !== 'string'
-    || data.playRecordId.toLowerCase() !== source.playRecordId.toLowerCase())) {
+  if (typeof source !== 'string' && (typeof data?.play_record_id !== 'string'
+    || data.play_record_id.toLowerCase() !== source.playRecordId.toLowerCase())) {
     throw Error('回放与请求的游玩 ID 不一致');
   }
   // X-Record-Size describes storage (6 or 11 bytes), not the JSON time unit.

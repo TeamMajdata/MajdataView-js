@@ -192,7 +192,7 @@ it('surfaces bad recordings separately from chart errors and recovers on a new p
 it('loads a single mmfcapi play and only re-requests when its identity changes', async () => {
   const first = '123456789abcdef012345678', second = '23456789abcdef0123456789';
   const request = vi.fn()
-    .mockResolvedValueOnce(Response.json({ playRecordId: first, records: replay }))
+    .mockResolvedValueOnce(Response.json({ play_record_id: first, records: replay }))
     .mockResolvedValueOnce(Response.json({ code: 40400, message: 'No such replay' }, { status: 404 }));
   vi.stubGlobal('fetch', request);
   const onReplayError = vi.fn();

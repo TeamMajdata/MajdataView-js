@@ -6,7 +6,7 @@ import reference120 from '../fixtures/replay/game-120.json';
 
 const id = '123456789abcdef012345678';
 const score = {
-  id, playRecordId: id, chartId: 'chart', levelHash: 'a'.repeat(64), comboState: 0, dxScore: 28,
+  id, hasRecord: true, chartId: 'chart', levelHash: 'a'.repeat(64), comboState: 0, dxScore: 28,
   acc: { dx: 84.49615384615385, classic: 84.61538461538461 },
 };
 const info = {
@@ -28,9 +28,9 @@ it('matches Game at 120 Hz and catches timing drift even when the final score ma
 
 it('compares a single play, loads only IO and chart text, and omits player information', async () => {
   const request = vi.fn()
-    .mockResolvedValueOnce(Response.json({ ...score, playRecordId: undefined, playerId: 'private', hasRecord: true }))
+    .mockResolvedValueOnce(Response.json({ ...score, playerId: 'private' }))
     .mockResolvedValueOnce(Response.json(info))
-    .mockResolvedValueOnce(Response.json({ playRecordId: id, records: replay }))
+    .mockResolvedValueOnce(Response.json({ play_record_id: id, records: replay }))
     .mockResolvedValueOnce(new Response(chart.replace('inote_1', 'inote_2')));
   vi.stubGlobal('fetch', request);
   const { report, trace } = await checkOnlinePlay(id, 'https://test.example/api');
@@ -41,7 +41,7 @@ it('compares a single play, loads only IO and chart text, and omits player infor
   expect(report).toMatchObject({ scoreMatched: true, inputs: 48, notes: 12, slides: 2, maxCombo: 8, lastCombo: 8 });
   expect(trace.notes[3]).toMatchObject({ grade: 0, combo: 0, dxScore: 7 });
   expect(trace.notes[7].slideProgress?.at(-1)?.hidden).toBe(19);
-  expect(JSON.stringify({ report, trace })).not.toMatch(/playerId|private|inputId|playRecordId/);
+  expect(JSON.stringify({ report, trace })).not.toMatch(/playerId|private|inputId|play_record_id/);
 });
 
 it('compares the original note indices and individual arrow transitions even with equal totals', () => {
@@ -65,14 +65,14 @@ it('checks the submitted score independently of any reference trace', () => {
   expect(play({ dxScore: 29 }).report.scoreMatched).toBe(false);
   expect(play({ comboState: 1 }).report.scoreMatched).toBe(false);
   expect(play({ acc: { ...score.acc, dx: 100 } }).report.scoreMatched).toBe(false);
-  expect(() => play({ playRecordId: 'other' })).toThrow('单次游玩');
+  expect(() => play({ hasRecord: undefined })).toThrow('单次游玩');
 });
 
 it('rejects an exported recording from a different play before reading any game files', async () => {
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
   await expect(checkOnlinePlay(id, 'https://test.example/api', 120,
-    { playRecordId: '23456789abcdef0123456789', records: replay })).rejects.toThrow('ID');
+    { play_record_id: '23456789abcdef0123456789', records: replay })).rejects.toThrow('ID');
   expect(request).not.toHaveBeenCalled();
 });
 
@@ -80,7 +80,7 @@ it('accepts an exported recording and fetches only its score, metadata and chart
   const request = vi.fn().mockResolvedValueOnce(Response.json(score)).mockResolvedValueOnce(Response.json(info))
     .mockResolvedValueOnce(new Response(chart.replace('inote_1', 'inote_2')));
   vi.stubGlobal('fetch', request);
-  const { report } = await checkOnlinePlay(id, 'https://test.example/api', 120, { playRecordId: id, records: replay });
+  const { report } = await checkOnlinePlay(id, 'https://test.example/api', 120, { play_record_id: id, records: replay });
   expect(report).toMatchObject({ frameRate: 120, scoreMatched: true });
   expect(request).toHaveBeenCalledTimes(3);
   expect(request.mock.calls.some(([url]) => String(url).endsWith('/record'))).toBe(false);

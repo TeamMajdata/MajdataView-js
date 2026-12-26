@@ -50,9 +50,9 @@ export function Preview() {
 
 ## 播放回放
 
-如果页面已经有这次游玩的谱面、难度和音频，给现有 `MajView` 传 `playRecordId` 即可。播放器请求 `GET /api/maiscore/{playRecordId}/record`，并检查响应里的游玩 ID。部署在 MajdataNet 反向代理后时加上 `replayApiBase="/api3/api"`。示例页可用 `VITE_MMFC_API_BASE` 配置同一个前缀。
+如果页面已经有这次游玩的谱面、难度和音频，给现有 `MajView` 传 `playRecordId` 即可。播放器请求 `GET /api/maiscore/{scoreId}/record`，并校验响应的 `play_record_id` 与请求的单次成绩 ID 一致。部署在 MajdataNet 反向代理后时加上 `replayApiBase="/api3/api"`。示例页可用 `VITE_MMFC_API_BASE` 配置同一个前缀。
 
-**使用单次游玩的 ID。** 可以用成绩提交返回的 `playRecordId`、最近游玩或单次成绩详情的 `id`，或从最佳成绩的 `modifications` 中选取 `hasRecord: true` 的一项并使用其 `playRecordId`。最佳成绩的不同指标可能来自不同场次，不能把最佳成绩 ID 直接传给回放接口。单次成绩的 `hasRecord` 为 false 时，`resolveReplayChart` 会提前报告 404。旧接口没有该字段时仍可用 `playRecordId`。
+**使用单次游玩的 ID。** 可以用成绩提交返回的 `play_record_id`、最近游玩或单次成绩详情的 `id`，或从最佳成绩的 `modifications` 中选取 `hasRecord: true` 的一项并使用其 `play_record_id`。最佳成绩的不同指标可能来自不同场次，不能把最佳成绩 ID 直接传给回放接口。单次成绩的 `hasRecord` 为 false 时，`resolveReplayChart` 会提前报告 404。
 
 只有游玩 ID 时，可用独立入口 `resolveReplayChart` 先查询成绩详情和谱面信息，用 `levelHash` 匹配 `levelHashes` 中的难度，再把返回值作为组件属性。它支持 `AbortSignal`，示例页的[完整用法](example/Demo.tsx)包含取消请求和错误处理。
 
@@ -128,7 +128,7 @@ pnpm replay:check "$PLAY_ID" --fps 120 --record record.json --reference game.jso
 
 ## 维护
 
-Game 的普通 Slide、连段和 Slide Code 在编谱时生成箭头、引导星轨迹和判定区。WiFi 保留预制件的变换。判定字、击中动画、按压光环和烟花按 Game 动画曲线采样，在运行时按谱面时间插值。参考版本为 MajdataPlay `72f365c26` 的 Game 与默认皮肤、`f64c41217` 的 IORecorder，以及 mmfcapi `301ad57`。该版本的单次成绩详情使用顶层 `id` 和 `hasRecord`，回放响应仍使用 `playRecordId`。
+Game 的普通 Slide、连段和 Slide Code 在编谱时生成箭头、引导星轨迹和判定区。WiFi 保留预制件的变换。判定字、击中动画、按压光环和烟花按 Game 动画曲线采样，在运行时按谱面时间插值。参考版本为 MajdataPlay `72f365c26` 的 Game 与默认皮肤、`f64c41217` 的 IORecorder，以及 mmfcapi `ee57bd1`。单次成绩详情使用顶层 `id` 和 `hasRecord`，回放响应包含 `play_record_id` 和 `records`。
 
 以下命令从本地 MajdataPlay 重新生成数据，日常构建无需 Unity 或生成依赖。换用其他目录时替换 `../MajdataPlay/Assets`。第一条命令也可用 `MAJDATAPLAY_SLIDES` 指定预制件目录。
 

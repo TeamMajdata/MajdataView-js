@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { resolveReplayChart } from '../../src/replay';
 
 const id = '123456789abcdef012345678';
-const score = { id, playRecordId: id, chartId: '11111111-1111-1111-1111-111111111111', levelHash: 'a'.repeat(64) };
+const score = { id, hasRecord: true, chartId: '11111111-1111-1111-1111-111111111111', levelHash: 'a'.repeat(64) };
 const info = {
   metadata: { title: 'Test', artist: 'Artist' },
   resources: { maidata: { url: '/maidata.txt' }, track: { url: '/track.mp3' }, coverArt: null, video: null },
@@ -26,10 +26,10 @@ it('resolves the difficulty by level hash and leaves downloading IO to the playe
 });
 
 it('requires an individual play and does not silently select a different difficulty', async () => {
-  const request = vi.fn().mockResolvedValueOnce(Response.json({ id, modifications: [{ playRecordId: id, type: 31 }] }))
+  const request = vi.fn().mockResolvedValueOnce(Response.json({ id, modifications: [{ play_record_id: id, type: 31 }] }))
     .mockResolvedValueOnce(Response.json(score)).mockResolvedValueOnce(Response.json({ ...info, levelHashes: [] }));
   vi.stubGlobal('fetch', request);
-  await expect(resolveReplayChart(id)).rejects.toThrow('playRecordId');
+  await expect(resolveReplayChart(id)).rejects.toThrow('play_record_id');
   expect(request).toHaveBeenCalledOnce();
   await expect(resolveReplayChart(id)).rejects.toThrow('难度');
 });
@@ -46,25 +46,13 @@ it('skips chart requests for a confirmed missing replay and accepts an available
   expect(request).toHaveBeenCalledTimes(3);
 });
 
-it('uses the single-play id when by-id omits the redundant playRecordId', async () => {
-  const current = { id, chartId: score.chartId, levelHash: score.levelHash };
-  const request = vi.fn()
-    .mockResolvedValueOnce(Response.json({ ...current, hasRecord: false }))
-    .mockResolvedValueOnce(Response.json({ ...current, hasRecord: true }))
-    .mockResolvedValueOnce(Response.json(info));
-  vi.stubGlobal('fetch', request);
-  await expect(resolveReplayChart(id)).rejects.toMatchObject({ status: 404 });
-  await expect(resolveReplayChart(id)).resolves.toMatchObject({ level: 4, playRecordId: id });
-  expect(request).toHaveBeenCalledTimes(3);
-});
-
-it('rejects an aggregate or conflicting identifiers even with a recording flag', async () => {
+it('rejects missing replay availability, aggregates and mismatched single-play IDs', async () => {
   for (const response of [
-    { ...score, modifications: [] }, { ...score, id: '0'.repeat(24) }, { ...score, playRecordId: '0'.repeat(24) },
+    { ...score, hasRecord: undefined }, { ...score, modifications: [] }, { ...score, id: '0'.repeat(24) },
   ]) {
-    const request = vi.fn().mockResolvedValue(Response.json({ ...response, hasRecord: true }));
+    const request = vi.fn().mockResolvedValue(Response.json(response));
     vi.stubGlobal('fetch', request);
-    await expect(resolveReplayChart(id)).rejects.toThrow('playRecordId');
+    await expect(resolveReplayChart(id)).rejects.toThrow('play_record_id');
     expect(request).toHaveBeenCalledOnce();
   }
 });

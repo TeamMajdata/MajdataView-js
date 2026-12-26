@@ -12,7 +12,7 @@ it('plays the sample trace from either mmfcapi timestamp format with identical r
   const ticks = replay.map(({ version, inputId, state, timestampMs }) => ({
     version, inputId, state, timestampTicks: timestampMs! * 10000,
   }));
-  const old = withReplay(original, indexReplay(decodeReplay({ playRecordId: '123456789abcdef012345678', records: ticks })));
+  const old = withReplay(original, indexReplay(decodeReplay({ play_record_id: '123456789abcdef012345678', records: ticks })));
   expect(old.notes).toEqual(play.notes);
   expect(play.notes.map((n) => n.judgement.grade)).toEqual([7, 7, 10, 0, 7, 7, 7, 7, 7, 7, 7, 1]);
   expect(original.notes.every((n) => !n.judgement)).toBe(true);

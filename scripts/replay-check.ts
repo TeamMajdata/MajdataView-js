@@ -9,8 +9,7 @@ import { scoreAt, scoreTimeline } from '../src/core/timeline.js';
 
 interface Score {
   id: string;
-  playRecordId?: string;
-  hasRecord?: boolean;
+  hasRecord: boolean;
   levelHash: string;
   acc: { dx: number; classic: number };
   dxScore: number;
@@ -79,8 +78,8 @@ export function checkPlay(score: Score, level: number, text: string, events: Rep
 /** Use a saved /record response when the score and chart APIs are available separately. */
 export async function checkOnlinePlay(id: string, apiBase: string, frameRate?: number, recording?: OnlinePlayRecord) {
   if (!/^https?:\/\//i.test(apiBase)) throw Error('命令行需要完整的 HTTP 或 HTTPS API 地址');
-  if (recording !== undefined && (typeof recording?.playRecordId !== 'string'
-    || recording.playRecordId.toLowerCase() !== id.toLowerCase())) throw Error('游玩 ID 不一致');
+  if (recording !== undefined && (typeof recording?.play_record_id !== 'string'
+    || recording.play_record_id.toLowerCase() !== id.toLowerCase())) throw Error('游玩 ID 不一致');
   const signal = AbortSignal.timeout(60_000);
   const { base, level, score, resources } = await lookupReplay(id, apiBase, signal);
   const events = recording ? decodeReplay(recording) : await loadReplay({ playRecordId: id, apiBase: base }, signal);

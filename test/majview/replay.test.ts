@@ -55,7 +55,7 @@ describe('mmfcapi GameIORecord / MajdataPlay IORecorder v1', () => {
 
   it('rejects missing, invalid, empty and unsupported recordings instead of playing perfect hits', () => {
     for (const bad of [
-      false, 1, 'records', null, { playRecordId: 'id' }, { records: null }, [], [null], [{}],
+      false, 1, 'records', null, { play_record_id: 'id' }, { records: null }, [], [null], [{}],
       [{ ...press, inputId: -1 }], [{ ...press, inputId: 256 }], [{ ...press, inputId: 1.5 }],
       [{ ...press, version: 2 }], [{ ...press, state: true }], [{ ...press, state: 2 }],
       [{ ...press, timestampMs: -2147483649 }], [{ ...press, timestampMs: 2147483648 }],
@@ -116,7 +116,7 @@ describe('mmfcapi GET /api/maiscore/{scoreId}/record', () => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
     for (const records of [[press, release], [ticks(10_000_000, 1), ticks(10_500_000, 0)]]) {
-      request.mockResolvedValueOnce(Response.json({ playRecordId, records }, { headers: { 'X-Record-Size': '6' } }));
+      request.mockResolvedValueOnce(Response.json({ play_record_id: playRecordId, records }, { headers: { 'X-Record-Size': '6' } }));
       expect(await loadReplay({ playRecordId })).toEqual(decoded);
     }
     expect(request).toHaveBeenCalledWith('/api/maiscore/' + playRecordId + '/record', { signal: undefined });
@@ -126,17 +126,22 @@ describe('mmfcapi GET /api/maiscore/{scoreId}/record', () => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
     for (const headers of [new Headers({ 'X-Record-Size': '11' }), new Headers()]) {
-      request.mockResolvedValueOnce(Response.json({ playRecordId, records: [ticks(2 ** 32, 1)] }, { headers }));
+      request.mockResolvedValueOnce(Response.json({ play_record_id: playRecordId, records: [ticks(2 ** 32, 1)] }, { headers }));
       const events = await loadReplay({ playRecordId: playRecordId.toUpperCase(), apiBase: '/api3/api/' });
       expect(events[0].time).toBeCloseTo(429.4967296, 7);
       expect(request).toHaveBeenLastCalledWith('/api3/api/maiscore/' + playRecordId.toUpperCase() + '/record', { signal: undefined });
     }
   });
 
+  it('requires play_record_id even when the response has valid input events', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ records: [press] })));
+    await expect(loadReplay({ playRecordId })).rejects.toThrow('ID');
+  });
+
   it('never interprets an aggregate or an unrelated play as the requested replay', async () => {
     const request = vi.fn()
-      .mockResolvedValueOnce(Response.json({ modifications: [{ playRecordId, type: 31 }] }))
-      .mockResolvedValueOnce(Response.json({ playRecordId: '000000000000000000000000', records: [press] }));
+      .mockResolvedValueOnce(Response.json({ modifications: [{ play_record_id: playRecordId, type: 31 }] }))
+      .mockResolvedValueOnce(Response.json({ play_record_id: '000000000000000000000000', records: [press] }));
     vi.stubGlobal('fetch', request);
     await expect(loadReplay({ playRecordId: 'bad/id' })).rejects.toMatchObject({ status: 400 });
     expect(request).not.toHaveBeenCalled();
