@@ -68,15 +68,27 @@ const optionalSamples = {
   slide_break_start: 'slide', slide_break_slide: null,
 };
 
+// First 平移预备拍、音符、回放输入和判定动画，音乐始终从 0 开始。
+// 解码完成前后都使用同一段谱面范围，空难度只保留音乐。
+export function playbackRange(chart, firstOffset = 0, songDuration = 0) {
+  if (!chart.notes.length && !chart.replay?.events.length) return { begin: 0, duration: songDuration };
+  return {
+    begin: Math.min(0, chartStart(chart) + firstOffset),
+    duration: Math.max(songDuration, chartDuration(chart) + firstOffset),
+  };
+}
+
 export class Transport {
   constructor(context, song, samples, chart, settings) {
     this.context = context;
     this.song = song;
     this.samples = samples;
     this.events = soundEvents(chart);
-    this.duration = Math.max(chartDuration(chart), song.duration);
+    this.chart = chart;
+    const { begin, duration } = playbackRange(chart, 0, song.duration);
+    this.duration = duration;
     // 开头的 clock 可能在 0 之前，这时从第一下 clock 开始，音乐延后到 0 才响
-    this.begin = chartStart(chart);
+    this.begin = begin;
     this.offset = this.begin;
     this.rate = 1;
     this.playing = false;
@@ -184,8 +196,12 @@ export class Transport {
     const at = this.time;
     const resume = this.playing;
     if (resume) this.pause();
+    const { begin, duration } = playbackRange(this.chart, seconds, this.song.duration);
     this.firstOffset = seconds;
-    this.offset = Math.max(this.begin, Math.min(this.duration, at));
+    // 还停在起点时跟随新的第一拍，其他位置尽量保留当前媒体时间。
+    this.offset = !resume && at === this.begin ? begin : Math.max(begin, Math.min(duration, at));
+    this.begin = begin;
+    this.duration = duration;
     if (resume && this.offset < this.duration) this.start();
   }
   /**
@@ -195,8 +211,8 @@ export class Transport {
    */
   setChart(chart) {
     const events = soundEvents(chart);
-    const duration = Math.max(chartDuration(chart), this.song.duration);
-    const begin = chartStart(chart);
+    const { begin, duration } = playbackRange(chart, this.firstOffset, this.song.duration);
+    this.chart = chart;
     if (begin === this.begin && duration === this.duration && sameEvents(events, this.events)) return;
     const at = this.time;
     const resume = this.playing;

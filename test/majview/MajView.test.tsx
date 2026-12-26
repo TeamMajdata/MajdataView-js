@@ -314,6 +314,78 @@ it.each(['seek', 'gesture'])('stops the player and host at the replay end on %s'
   }
 });
 
+it('reserves the final replay animation after First changes, including while audio is pending', async () => {
+  const load = useLocalTrack(3.6);
+  const data = [
+    [9, 1100, 1], [9, 1400, 0], [2, 2300, 1], [2, 2400, 0],
+  ].map(([inputId, timestampMs, state]) => ({ version: 1, inputId, timestampMs, state }));
+  const show = (first: number, seekTo?: MajViewProps['seekTo']) => act(async () => root.render(
+    <MajView {...props} chartText={'&first=' + first + '\n&inote_1=(120){4}1?-3[2:1],'} replay={data}
+      replayFrameRate={120} settingsOpen seekTo={seekTo} />,
+  ));
+  const end = () => Number(container.querySelector<HTMLInputElement>('input[aria-label="播放位置"]')!.max);
+  try {
+    await show(1);
+    expect(end()).toBeCloseTo(3.3);
+    await act(async () => setFirstOffset(500));
+    expect(end()).toBeCloseTo(3.8);
+    await show(1, { key: 1, seconds: 3.8 });
+    expect(board.render.mock.lastCall![0]).toBeCloseTo(3.3);
+    await act(async () => {
+      idle();
+      await load.mock.results[0].value;
+    });
+    const transport = await load.mock.results[0].value;
+    expect(transport.duration).toBeCloseTo(3.8);
+    expect(transport.time).toBeCloseTo(3.8);
+    // Reducing the offset clamps the position and keeps the full audio track.
+    await act(async () => setFirstOffset(100));
+    expect(end()).toBe(3.6);
+    expect(transport.time).toBe(3.6);
+    expect(board.render.mock.lastCall![0]).toBeCloseTo(3.5);
+    await show(3);
+    const chartEnd = board.setChart.mock.lastCall![0].notes[0].judgement.time + 0.8;
+    expect(end()).toBeCloseTo(chartEnd + 0.1);
+    await act(async () => setFirstOffset(-500));
+    expect(end()).toBeCloseTo(chartEnd - 0.5);
+    expect(load).toHaveBeenCalledOnce();
+  } finally {
+    load.mockRestore();
+  }
+});
+
+it.each([false, true])('preserves early input and clamps both ends on First changes (audio %s)', async (ready) => {
+  const load = useLocalTrack(0.2);
+  const data = [{ version: 1, inputId: 128, state: 1, timestampMs: -2250 }];
+  const onTime = vi.fn();
+  const show = (seekTo?: MajViewProps['seekTo']) => act(async () => root.render(
+    <MajView {...props} replay={data} settingsOpen onTime={onTime} seekTo={seekTo} />,
+  ));
+  try {
+    await show();
+    if (ready) await act(async () => {
+      idle();
+      await load.mock.results[0].value;
+    });
+    const position = container.querySelector<HTMLInputElement>('input[aria-label="播放位置"]')!;
+    const end = Number(position.max);
+    await act(async () => setFirstOffset(-500));
+    expect(Number(position.min)).toBe(-2.75);
+    expect(position.valueAsNumber).toBe(-2.75);
+    expect(Number(position.max)).toBeCloseTo(end - 0.5);
+    expect(onTime).toHaveBeenLastCalledWith(-2.75);
+    expect(board.render).toHaveBeenLastCalledWith(-2.25);
+    await show({ key: 1, seconds: -2.5 });
+    await act(async () => setFirstOffset(500));
+    expect(onTime).toHaveBeenLastCalledWith(-1.75);
+    await show({ key: 2, seconds: end + 0.4 });
+    await act(async () => setFirstOffset(0));
+    expect(onTime).toHaveBeenLastCalledWith(end);
+  } finally {
+    load.mockRestore();
+  }
+});
+
 it('resamples autoplay in place without changing IO timing or enabling replay feedback', async () => {
   const show = (autoplayFrameRate: number, data?: typeof replay) => act(async () => root.render(
     <MajView {...props} chartText={'&first=1.007\n&inote_1=(120){4}1,'}

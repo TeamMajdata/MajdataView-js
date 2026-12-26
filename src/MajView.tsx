@@ -13,7 +13,7 @@ import { MajViewHost, useLabels, type SpeedMenuProps } from './host';
 import { defaultCover, skinDirectory } from './skin';
 import { LuMaximize, LuMinus, LuPause, LuPlay, LuPlus, LuRotateCcw, LuSettings2 } from 'react-icons/lu';
 import { Board } from './core/renderer.js';
-import { Transport, adoptDecoded } from './core/audio.js';
+import { Transport, adoptDecoded, playbackRange } from './core/audio.js';
 import { useMediaSession } from './useMediaSession';
 import { compileChart, readMaidata } from './core/simai.js';
 import { analyzeChart } from './core/analyzer.js';
@@ -21,7 +21,7 @@ import MajViewAnalyzer from './MajViewAnalyzer';
 import { buildWaveform } from './core/visualizer.js';
 import MajViewVisualizer, { type SpectrumAnalysis, type VisualizerHandle } from './MajViewVisualizer';
 import { AURORA_DEFAULTS, downsample } from './core/spectrum.js';
-import { chartDuration, chartStart, scoreTimeline, upperBound } from './core/timeline.js';
+import { scoreTimeline, upperBound } from './core/timeline.js';
 import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX, ARROW_SEEK_SEC, ARROW_STEP_SEC, BRIGHT_DRAG_PX, KEY_FAST_RATE, LONG_PRESS_MS, SCRUB_SLOP_PX, TAP_SLOP_PX, VERTICAL_SLOP_PX, VOLUME_DRAG_PX, seekTarget } from './core/gestures.js';
 import { createPerf, perfForced } from './core/perf.js';
 import { loadChartText } from './core/chartCache';
@@ -405,6 +405,12 @@ function Player({
 
   const currentTime = () => transportRef.current?.time ?? previewTimeRef.current;
 
+  // 调整偏移后，刚才的 frame() 仍会被滑条旧的 min/max 截断。
+  // 等 React 写入新范围后同步一次，暂停时滑块也能跟到新的起点。
+  useEffect(() => {
+    if (timelineRef.current) timelineRef.current.value = String(currentTime());
+  }, [begin, duration]);
+
   /** 视频跟着谱面时间走；怎么追、什么时候等缓冲见 VideoSync */
   const syncVideo = useCallback((force = false) => {
     const video = videoRef.current;
@@ -700,11 +706,12 @@ function Player({
         } else compiled = withAutoplay(compiled, autoplayFrameRateRef.current);
         mark('majview:chart-compiled');
         chartRef.current = compiled;
-        previewTimeRef.current = chartStart(compiled);
-        beginRef.current = previewTimeRef.current;
-        setBegin(previewTimeRef.current);
+        const range = playbackRange(compiled, firstOffsetRef.current);
+        previewTimeRef.current = range.begin;
+        beginRef.current = range.begin;
+        setBegin(range.begin);
         setChart(compiled);
-        setDuration(chartDuration(compiled));
+        setDuration(range.duration);
         // 音乐晚一点再准备：先让画面出来，别和谱面、皮肤抢带宽（点播放时会立刻准备）
         scheduleTrack(signal);
       } catch (err) {
@@ -774,13 +781,14 @@ function Player({
       }
     }
     chartRef.current = compiled;
-    beginRef.current = chartStart(compiled);
-    setBegin(beginRef.current);
-    setChart(compiled);
     const transport = transportRef.current;
+    transport?.setChart(compiled);
+    const range = transport ?? playbackRange(compiled, firstOffsetRef.current);
+    beginRef.current = range.begin;
+    setBegin(range.begin);
+    setDuration(range.duration);
+    setChart(compiled);
     if (transport) {
-      // 音效时间表也换掉：改了 &first / BPM 之后，打击音要跟着音符走，不能还用旧时间表
-      transport.setChart(compiled);
       logger.current.log?.('audio', '音效表已更新', {
         notes: compiled.notes.length,
         events: transport.events.length,
@@ -788,16 +796,11 @@ function Player({
         duration: transport.duration,
         playing: transport.playing,
       });
-      // 谱面末尾决定了总长（音频更短时由谱面兜底）
-      setDuration(transport.duration);
       // 重新排音时 Transport 会先 pause 再 start：背景 PV 和画面要立刻跟上，
       // 否则暂停期间会被 syncVideo 停住，看起来就是「改了 First 之后视频没了」
       if (playing && !transport.playing) setPlaying(false);
       syncVideo(true);
       frame();
-    } else {
-      // 还没有音频：总长先由谱面决定
-      setDuration(chartDuration(compiled));
     }
   }, [chartText, level, allowEmptyChart, replayFrameRate, autoplayFrameRate, error.replay, failReplay, playing, syncVideo, frame]);
 
@@ -1079,10 +1082,21 @@ function Player({
     firstOffsetRef.current = next.FirstOffset / 1000;
     setSettings(next);
     saveSettings(next, settingsKey);
-    transportRef.current?.setSettings(next);
-    transportRef.current?.setFirstOffset(firstOffsetRef.current);
+    const transport = transportRef.current;
+    transport?.setSettings(next);
+    transport?.setFirstOffset(firstOffsetRef.current);
     const board = boardRef.current;
     const chart = chartRef.current;
+    if (chart && next.FirstOffset !== previous.FirstOffset) {
+      const range = transport ?? playbackRange(chart, firstOffsetRef.current);
+      if (!transport) {
+        const at = previewTimeRef.current;
+        previewTimeRef.current = at === beginRef.current ? range.begin : clamp(at, range.begin, range.duration);
+      }
+      beginRef.current = range.begin;
+      setBegin(range.begin);
+      setDuration(range.duration);
+    }
     if (board && chart) {
       // 流速变了要重新算每个音符出现的时间；其他设置下一帧直接生效
       if (next.NoteSpeed !== previous.NoteSpeed || next.TouchSpeed !== previous.TouchSpeed) board.setChart(chart, next);
