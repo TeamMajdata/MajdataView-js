@@ -112,12 +112,13 @@ describe('mmfcapi GET /api/maiscore/{scoreId}/record', () => {
   const ticks = (timestampTicks: number, state: number) => ({ version: 1, inputId: 128, state, timestampTicks });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('reads the documented OnlinePlayRecord JSON at an explicit individual play ID', async () => {
-    const request = vi.fn().mockResolvedValue(Response.json({
-      playRecordId, records: [ticks(10_000_000, 1), ticks(10_500_000, 0)],
-    }, { headers: { 'X-Record-Size': '6' } }));
+  it('accepts both the current millisecond response and earlier tick responses for six-byte records', async () => {
+    const request = vi.fn();
     vi.stubGlobal('fetch', request);
-    expect(await loadReplay({ playRecordId })).toEqual(decoded);
+    for (const records of [[press, release], [ticks(10_000_000, 1), ticks(10_500_000, 0)]]) {
+      request.mockResolvedValueOnce(Response.json({ playRecordId, records }, { headers: { 'X-Record-Size': '6' } }));
+      expect(await loadReplay({ playRecordId })).toEqual(decoded);
+    }
     expect(request).toHaveBeenCalledWith('/api/maiscore/' + playRecordId + '/record', { signal: undefined });
   });
 
