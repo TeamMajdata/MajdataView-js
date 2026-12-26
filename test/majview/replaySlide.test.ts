@@ -49,6 +49,23 @@ describe('Game slide replay', () => {
     expect(judgeSlide(note, indexReplay([down(0, 1), down(1, 2.035)])).grade).toBe(7);
   });
 
+  it('uses the final sensor state at each timestamp even when a tap has two click edges', () => {
+    const note = slide('1-3');
+    // IORecorder may deliver a click that was released before the frame was sampled.
+    const pulse = indexReplay([down(9, 1.8), up(9, 1.8), down(2, 2.3)]);
+    expect(judgeSlide(note, pulse)).toMatchObject({ grade: 0, slideProgress: [] });
+    // A second contact on an already held sensor is encoded as off/on. The
+    // release at 2.1, not the re-press at 1.8, completes the middle area.
+    const secondContact = indexReplay([
+      down(9, 1.65), up(9, 1.8), down(9, 1.8), up(9, 2.1), down(2, 2.3),
+    ]);
+    expect(judgeSlide(note, secondContact)).toMatchObject({
+      grade: 7,
+      slideProgress: [{ time: 1.65, hidden: 6 }, { time: 2.1, hidden: 9 }, { time: 2.3, hidden: 13 }],
+    });
+    expect(secondContact.byInput[9]).toHaveLength(4);
+  });
+
   it('permits a skipped area but requires the middle A or B zone on a short line', () => {
     const note = slide('1-3');
     const end = down(2, 2.318);

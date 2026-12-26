@@ -154,10 +154,12 @@ export function judgeSlide(note: SlideNote, inputs: ReplayInputs): ReplayJudgeme
       hide(time, step.hidden);
       stepIndex++;
     }
-    const event = inputs.events[eventIndex];
-    if (event?.time === time) {
+    // SlideBase reads held sensors once per frame. A release/re-press pair
+    // at one timestamp supplies another click to TapDrop, but the sensor
+    // stayed down as far as the slide is concerned.
+    while (inputs.events[eventIndex]?.time === time) {
+      const event = inputs.events[eventIndex++];
       if (event.inputId < held.length) held[event.inputId] = event.state;
-      eventIndex++;
     }
     let progress: number | undefined;
     for (const queue of queues) progress = advance(queue, held) ?? progress;
