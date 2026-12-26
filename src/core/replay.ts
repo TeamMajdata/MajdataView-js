@@ -1,13 +1,18 @@
 // MajdataPlay IORecorder v1 uses physical zones (with C merged), on the music clock.
-// mmfcapi db5e19e switched the wire timestamp from TimeSpan ticks to milliseconds.
+// Different mmfcapi builds use milliseconds or TimeSpan ticks. Only the field name selects the unit.
 type InputFields = { version: number; inputId: number; state: number };
 export type GameIORecord = InputFields & (
   | { timestampMs: number; timestampTicks?: never }
   | { timestampTicks: number; timestampMs?: never }
 );
+export interface OnlinePlayRecord {
+  playRecordId: string;
+  records: readonly GameIORecord[];
+}
+
 export type ReplayData =
   | readonly GameIORecord[]
-  | { records: readonly GameIORecord[] | null }
+  | { playRecordId?: string; records: readonly GameIORecord[] | null }
   | ArrayBuffer
   | Uint8Array;
 
@@ -63,7 +68,9 @@ function decodeRecord(record: GameIORecord, index: number): ReplayEvent {
   }
   if (version !== 1) throw Error(`不支持回放版本 ${version}`);
   const timestamp = timestampMs ?? timestampTicks;
-  if (!Number.isInteger(timestamp) || timestamp < -2147483648 || timestamp > 2147483647) throw invalid();
+  // The JSON from a legacy 11-byte document retains its signed Int64 tick count.
+  if (!Number.isSafeInteger(timestamp)
+    || (timestampMs !== undefined && (timestamp < -2147483648 || timestamp > 2147483647))) throw invalid();
   return { inputId, state, time: timestamp / (timestampMs === undefined ? 10_000_000 : 1000) };
 }
 
@@ -113,12 +120,36 @@ export function indexReplay(source: readonly ReplayEvent[]): ReplayInputs {
   return { events, byInput, presses };
 }
 
-/** Read an explicit host URL. The score lookup endpoint itself only returns score metadata. */
-export async function loadReplay(url: string, signal?: AbortSignal): Promise<ReplayEvent[]> {
+export class ReplayRequestError extends Error {
+  constructor(readonly status: number) {
+    const reason = status === 400 ? '单次游玩 ID 格式错误'
+      : status === 404 ? '找不到该次游玩或没有上传回放'
+        : status === 500 ? '服务端无法读取回放数据' : '回放请求失败';
+    super(`${reason} (${status})`);
+    this.name = 'ReplayRequestError';
+  }
+}
+
+type ReplayRequest = { playRecordId: string; apiBase?: string };
+
+/** GET /api/maiscore/{scoreId}/record expects one play, never an aggregate best score. */
+export async function loadReplay(source: string | ReplayRequest, signal?: AbortSignal): Promise<ReplayEvent[]> {
+  let url: string;
+  if (typeof source === 'string') url = source;
+  else {
+    if (!/^[0-9a-f]{24}$/i.test(source.playRecordId)) throw new ReplayRequestError(400);
+    const base = (source.apiBase ?? '/api').replace(/\/+$/, '');
+    url = `${base}/maiscore/${source.playRecordId}/record`;
+  }
   const response = await fetch(url, { signal });
-  if (!response.ok) throw Error(`回放请求失败 (${response.status})`);
+  if (!response.ok) throw new ReplayRequestError(response.status);
   const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   const data = type === 'application/octet-stream' ? await response.arrayBuffer() : await response.json();
   signal?.throwIfAborted();
+  if (typeof source !== 'string' && (typeof data?.playRecordId !== 'string'
+    || data.playRecordId.toLowerCase() !== source.playRecordId.toLowerCase())) {
+    throw Error('回放与请求的游玩 ID 不一致');
+  }
+  // X-Record-Size describes storage (6 or 11 bytes), not the JSON time unit.
   return decodeReplay(data);
 }

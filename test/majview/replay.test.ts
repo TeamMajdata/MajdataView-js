@@ -80,3 +80,45 @@ describe('replay loading', () => {
     await expect(late).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
+
+describe('mmfcapi GET /api/maiscore/{scoreId}/record', () => {
+  const playRecordId = '123456789abcdef012345678';
+  const ticks = (timestampTicks: number, state: number) => ({ version: 1, inputId: 128, state, timestampTicks });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads the documented OnlinePlayRecord JSON at an explicit individual play ID', async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({
+      playRecordId, records: [ticks(10_000_000, 1), ticks(10_500_000, 0)],
+    }, { headers: { 'X-Record-Size': '6' } }));
+    vi.stubGlobal('fetch', request);
+    expect(await loadReplay({ playRecordId })).toEqual(decoded);
+    expect(request).toHaveBeenCalledWith('/api/maiscore/' + playRecordId + '/record', { signal: undefined });
+  });
+
+  it('supports a proxy prefix and legacy timestamps beyond 32 bits, even when the header is not exposed', async () => {
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    for (const headers of [new Headers({ 'X-Record-Size': '11' }), new Headers()]) {
+      request.mockResolvedValueOnce(Response.json({ playRecordId, records: [ticks(2 ** 32, 1)] }, { headers }));
+      const events = await loadReplay({ playRecordId: playRecordId.toUpperCase(), apiBase: '/api3/api/' });
+      expect(events[0].time).toBeCloseTo(429.4967296, 7);
+      expect(request).toHaveBeenLastCalledWith('/api3/api/maiscore/' + playRecordId.toUpperCase() + '/record', { signal: undefined });
+    }
+  });
+
+  it('never interprets an aggregate or an unrelated play as the requested replay', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ modifications: [{ playRecordId, type: 31 }] }))
+      .mockResolvedValueOnce(Response.json({ playRecordId: '000000000000000000000000', records: [press] }));
+    vi.stubGlobal('fetch', request);
+    await expect(loadReplay({ playRecordId: 'bad/id' })).rejects.toMatchObject({ status: 400 });
+    expect(request).not.toHaveBeenCalled();
+    await expect(loadReplay({ playRecordId })).rejects.toThrow('ID');
+    await expect(loadReplay({ playRecordId })).rejects.toThrow('ID');
+  });
+
+  it.each([400, 404, 500])('exposes HTTP %i without falling back to autoplay', async (status) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status })));
+    await expect(loadReplay({ playRecordId })).rejects.toMatchObject({ name: 'ReplayRequestError', status });
+  });
+});
