@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { chartDuration, chartStart, displayIndex, hanabiTimeline, holdSpan, sameEvents, soundEvents } from '../../src/core/timeline.js';
+import { chartDuration, chartStart, displayIndex, hanabiTimeline, holdSpan, noteSpeed, sameEvents, soundEvents, touchDuration } from '../../src/core/timeline.js';
+
+it('matches the Unity Single speed curve before chart HS is applied', () => {
+  for (const [setting, speed, duration] of [
+    [0.1, 1.64591694, 28.9323769],
+    [7.5, 12.3725109, 0.468566746],
+    [20, 30.1759224, 0.183648527],
+  ]) {
+    expect(noteSpeed(setting)).toBe(Math.fround(speed));
+    expect(noteSpeed(-setting)).toBe(-Math.fround(speed));
+    expect(touchDuration(setting)).toBe(Math.fround(duration));
+  }
+});
 
 type Note = { kind: string; time: number; end: number; travel?: number; mine?: boolean; brk?: boolean; ex?: boolean; firework?: boolean };
 const tap = (time: number, extra: Partial<Note> = {}): Note => ({ kind: 'tap', time, end: time, ...extra });

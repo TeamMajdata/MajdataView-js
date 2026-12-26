@@ -168,8 +168,14 @@ export function upperBound(items, value, key) {
   return bound(items, value, key, true);
 }
 
-export const noteSpeed = (setting) => 107.25 / (71.4184491 * (setting + 0.9975) ** -0.985558604);
 const f32 = Math.fround;
+// GamePlayManager.LoadNotes uses Mathf.Pow on Single operands, then a
+// double division and a final cast before multiplying by the chart HS.
+export function noteSpeed(setting) {
+  const base = f32(f32(Math.abs(setting)) + f32(0.9975));
+  const speed = f32(107.25 / (71.4184491 * f32(base ** f32(-0.985558604))));
+  return setting < 0 ? -speed : speed;
+}
 export const touchDuration = (speed) =>
   f32(f32(3.209385682) * f32(f32(speed) ** f32(-0.9549621752)));
 
@@ -199,8 +205,9 @@ export function holdSpan(time, note, speed,
 // Overlapping long notes survive a seek. The prefix maximum allows skipping
 // completed intervals even when their end times differ from their start order.
 export function displayIndex(notes, settings, fps) {
+  const scroll = noteSpeed(settings.NoteSpeed / 10);
   const entries = notes.map((n, index) => {
-    const speed = noteSpeed(settings.NoteSpeed / 10) * n.speed;
+    const speed = f32(scroll * f32(n.speed));
     // A negative HS scrolls the note backwards: it comes from outside the judgment
     // ring, so the lead is measured with the magnitude of the speed either way.
     const absSpeed = Math.abs(speed);
