@@ -1,4 +1,5 @@
 import animations from './generated/effects.json' with { type: 'json' };
+import { drawShine } from './noteStyle.js';
 import { upperBound } from './timeline.js';
 
 // Game/JudgeGrade is symmetric around 7. JudgeTextDisplayer shows PERFECT for
@@ -90,7 +91,7 @@ export function drawJudgement(board, note, p, time, entry) {
   const label = note.brk ? 'judge_text_break_' + BREAK_POINTS[rank] : 'judge_text_' + grade;
   board.judges.draw(label, x, y, angle, scale, scale, alpha);
   // m_Enabled is a stepped curve. Only an exact 2600 flashes, every two frames.
-  if (a[2]) board.judges.draw('judge_text_break_2600_shine', x, y, angle, scale, scale, alpha);
+  if (a[2]) drawShine(board.judges, 'judge_text_break_2600_shine', x, y, angle, scale, scale, alpha, 1.3, 0.79);
 }
 
 // Older custom atlases don't contain judgment text. Use one lazily built,

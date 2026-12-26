@@ -1,4 +1,4 @@
-import { NOTE_APPEAR_RATE, shine, variant } from './noteStyle.js';
+import { NOTE_APPEAR_RATE, drawBreak, drawShine, variant } from './noteStyle.js';
 import { bindEachLines, drawLaneNote } from './laneMotion.js';
 import { createShineMesh, setSpriteFrame } from './spriteMaterial.js';
 import { drawTouch, drawTouchBorders, TouchHoldBorders } from './touchMotion.js';
@@ -10,7 +10,7 @@ import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
 import { sensorPoint } from './geometry.js';
 import { displayIndex, hanabiTimeline, lowerBound, upperBound, scoreTimeline, scoreAt } from './timeline.js';
 import {
-  guideAlpha, guidePose, hiddenArrows, slideFadeIn, slideProgress,
+  guideAlpha, guidePose, hiddenArrows, slideFadeComplete, slideFadeIn, slideProgress,
   slideResultAlpha, slideResultBrightness, slideResultTexture,
 } from './slideMotion.js';
 
@@ -338,11 +338,9 @@ export class Board {
       const grade = n.judgement?.grade ?? 7;
       const p = path.just;
       const key = slideResultTexture(path.justStyle, grade, this.skin);
-      const brightness = n.brk && grade === 7 ? slideResultBrightness(tail) : 1;
-      const tint = Math.round(Math.min(1, brightness) * 255) * 0x010101;
-      this.slideOk.draw(key, p.x, p.y, p.angle, 1, 1, alpha, tint);
-      if (brightness > 1)
-        this.slideOk.draw(key, p.x, p.y, p.angle, 1, 1, alpha * (brightness - 1), 0xffffff, 'add');
+      if (n.brk && grade === 7)
+        drawShine(this.slideOk, key, p.x, p.y, p.angle, 1, 1, alpha, slideResultBrightness(tail), 0.79);
+      else this.slideOk.draw(key, p.x, p.y, p.angle, 1, 1, alpha);
       return;
     }
 
@@ -353,21 +351,21 @@ export class Board {
     const trackStyle = path.wifi && n.mine && n.brk && !this.skin.wifi_break_mine_0 ? '_mine' : style;
     const progress = slideProgress(n, time);
     const first = hiddenArrows(n, time, progress);
-    const glow = n.brk && time > n.time - 0.05 ? shine(time) : 0;
+    const glow = n.brk && slideFadeComplete(n, time);
     // Draw backwards so the first pass of a loop covers the second one.
     for (let j = path.bars.length - 1; j >= first; j--) {
       const b = path.bars[j];
       const key = path.wifi ? 'wifi' + trackStyle + '_' + j : 'slide' + style;
-      this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, alpha);
-      if (glow) this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, glow, 0xffffff, 'add');
+      if (glow) drawBreak(this.trails, key, b.x, b.y, b.angle, b.sx, b.sy, alpha, time);
+      else this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, alpha);
     }
     const opacity = guideAlpha(n, time);
     if (!opacity) return;
     const scale = opacity + 0.5;
     for (let i = 0; i < (path.wifi ? 3 : 1); i++) {
       const p = guidePose(path, progress, i);
-      this.stars.draw('star' + style, p.x, p.y, p.angle, scale, scale, opacity);
-      if (glow) this.stars.draw('star' + style, p.x, p.y, p.angle, scale, scale, glow * opacity, 0xffffff, 'add');
+      if (n.brk) drawBreak(this.stars, 'star' + style, p.x, p.y, p.angle, scale, scale, opacity, time);
+      else this.stars.draw('star' + style, p.x, p.y, p.angle, scale, scale, opacity);
     }
   }
   drawHanabi(time) {

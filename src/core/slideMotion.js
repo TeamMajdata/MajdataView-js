@@ -1,37 +1,100 @@
 import { clamp } from './geometry.js';
+import { firstSample } from './replay';
 import { upperBound } from './timeline.js';
+
+const f32 = Math.fround;
+const fullOpacityTime = (n) => f32(f32(n.time) - f32(0.05));
+
+// BreakMaterial starts on the first update strictly after this boundary.
+export function slideFadeComplete(n, time) {
+  return f32(time) > fullOpacityTime(n);
+}
 
 // SlideBase.SlideBarFadeIn checks the start first. At very high HS the start
 // can be *after* the usual completion at 50 ms before the head.
 export function slideFadeIn(n, time, speed) {
-  const start = n.time - 3.926913 / Math.abs(speed);
-  if (time < start) return 0;
-  const complete = n.time - 0.05;
-  if (time > complete) return 1;
-  const duration = clamp(complete - start, 0, 0.2);
+  const start = f32(f32(n.time) - f32(f32(3.926913) / Math.abs(f32(speed))));
+  const now = f32(time);
+  if (now < start) return 0;
+  const complete = fullOpacityTime(n);
+  if (now > complete) return 1;
+  const duration = clamp(f32(complete - start), 0, f32(0.2));
+  const cutoff = f32(start + duration);
   const max = n.slidePath.wifi ? 1 : 0.5;
-  return duration ? max * clamp((time - start) / duration) : max;
+  if (now > cutoff || !duration) return max;
+  return max * clamp(f32(1 - f32(f32(cutoff - now) / duration)));
 }
 
-// TapDrop rotates the head from the frame on which it starts to scale.
-// NoteLoader estimates velocity from the number of visible arrows plus one.
-export function starSpin(n, elapsed, speed, appearRate) {
+// TapDrop rotates even on the first scaling frame. Reverse taps enter
+// Running immediately when NotePool admits them, 150 ms before AppearTiming.
+function firstSpinFrame(n, speed, rate, fps) {
+  const head = f32(n.time);
+  const initial = f32(1 - f32(rate * f32(1.225)));
+  const outer = f32(4.8);
+  const lead = f32(f32(initial + f32(outer * rate)) / f32(Math.abs(speed) * rate));
+  if (speed < 0) {
+    const appear = f32(head - Math.max(lead, f32(0.15)));
+    return firstSample(appear - 0.15, fps, (at) => f32(at - appear) > f32(-0.15));
+  }
+  return firstSample(head - lead, fps, (at) => {
+    const distance = f32(f32(f32(at - head) * speed) + outer);
+    return f32(f32(distance * rate) + initial) >= 0;
+  });
+}
+
+// NoteLoader.UpdateStarRotateSpeed uses the number of visible arrows plus
+// one (20 for WiFi). A standalone $$ star instead rotates at 440 deg/s.
+export function starSpin(n, elapsed, speed, appearRate, fps) {
   if (!speed) return 0;
-  const age = elapsed + (4.8 - 1.225 + 1 / appearRate) / Math.abs(speed);
-  const velocity = n.kind === 'star'
-    ? Math.min(1080, 68.54838709677419 * n.spinLength * 0.47 / (n.spinPeriod * 1000 * 0.0034803742562305))
-    : 440;
+  let velocity = 440;
+  if (n.kind === 'star' || (n.slideHead && n.spinLength != null && n.spinPeriod != null)) {
+    const motion = f32(f32(n.spinLength * f32(0.47)) / f32(f32(n.spinPeriod) * 1000));
+    const ratio = f32(motion / f32(0.0034803742562305));
+    velocity = Math.min(1080, f32(f32(68.54838709677419) * ratio));
+  } else if (!n.rotate) return 0;
+  if (fps) {
+    const first = firstSpinFrame(n, f32(speed), f32(appearRate), fps);
+    const frames = Math.max(0, (n.time + elapsed - first) * fps + 1);
+    return frames * f32(velocity * f32(1 / fps)) * Math.PI / 180;
+  }
+  const lead = (4.8 - 1.225 + 1 / appearRate) / Math.abs(speed);
+  const age = elapsed + (speed < 0 ? Math.max(lead, 0.15) + 0.15 : lead);
   return Math.max(0, age) * velocity * Math.PI / 180;
 }
 
 export function slideProgress(n, time) {
-  if (time < n.travel) return 0;
-  return n.end > n.travel ? clamp((time - n.travel) / (n.end - n.travel)) : 1;
+  const now = f32(time), start = f32(n.travel);
+  if (now < start) return 0;
+  const length = f32(n.end - n.travel);
+  if (!(length > 0)) return 1;
+  if (now === start) return 0;
+  // GetRemainingTimeWithoutOffset subtracts from the rounded arrival.
+  // The rounding order matters for both pose and erase boundaries.
+  const left = Math.max(0, f32(f32(start + length) - now));
+  return clamp(f32(f32(length - left) / length));
 }
 
 export function guideAlpha(n, time) {
-  if (time <= n.time) return 0;
-  return time >= n.travel ? 1 : (time - n.time) / (n.travel - n.time);
+  const now = f32(time), head = f32(n.time), start = f32(n.travel);
+  if (now <= head) return 0;
+  return now >= start ? 1 : clamp(f32(1 - f32(f32(start - now) / f32(start - head))));
+}
+
+// An exact U-turn has two equally short arcs. Recover the Z rotations that
+// ExtendSlideDrop passes to Quaternion.Euler, including its 18° star offset.
+// The sign of the Single quaternion dot product decides which arc Slerp uses.
+function halfAngle(angle) {
+  let degrees = -angle * 180 / Math.PI;
+  if (degrees < 0 || degrees > 360) degrees = (degrees % 360 + 360) % 360;
+  return f32(f32(f32(degrees) + 18) * f32(Math.PI / 180)) / 2;
+}
+
+function rotationDelta(a, b) {
+  const delta = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  if (Math.PI - Math.abs(delta) > 1e-6) return delta;
+  const u = halfAngle(a), v = halfAngle(b);
+  const dot = f32(f32(Math.cos(u)) * f32(Math.cos(v))) + f32(f32(Math.sin(u)) * f32(Math.sin(v)));
+  return Math.sign(u - v) * (dot < 0 ? -Math.PI : Math.PI);
 }
 
 // SingleSlideBase moves by pose index, including the two endpoints and every
@@ -42,15 +105,14 @@ export function guidePose(path, progress, branch = 0) {
     return { x: a.x + (b.x - a.x) * progress, y: a.y + (b.y - a.y) * progress, angle: b.angle };
   }
   const poses = path.stars;
-  const position = (poses.length - 1) * progress;
+  const position = f32((poses.length - 1) * progress);
   const index = Math.min(Math.floor(position), poses.length - 2);
   const t = position - index;
   const a = poses[index], b = poses[index + 1];
-  const delta = b.angle - a.angle;
   return {
     x: a.x + (b.x - a.x) * t,
     y: a.y + (b.y - a.y) * t,
-    angle: a.angle + t * Math.atan2(Math.sin(delta), Math.cos(delta)) - Math.PI / 10,
+    angle: a.angle + t * rotationDelta(a.angle, b.angle) - Math.PI / 10,
   };
 }
 
@@ -64,7 +126,10 @@ export function hiddenArrows(n, time, progress) {
     const i = upperBound(events, time, (e) => e.time);
     return events[i - 1]?.hidden ?? 0;
   }
-  if (n.mine && progress >= 1 - path.slideConst) return path.bars.length;
+  if (n.mine) {
+    const judgeTime = f32(f32(n.travel) + f32(f32(n.end - n.travel) * f32(1 - f32(path.slideConst))));
+    if (f32(time) >= judgeTime) return path.bars.length;
+  }
   return autoHiddenArrows(path, progress);
 }
 
@@ -75,7 +140,7 @@ export function autoHiddenArrows(path, progress) {
     return progress > 0.7 ? 9 : progress > 0.4 ? 5 : progress >= 0.25 ? 2 : 0;
   }
   const queue = path.queues[0];
-  return queue[Math.floor(progress * queue.length) - 1]?.finish ?? 0;
+  return queue[Math.floor(f32(progress * queue.length)) - 1]?.finish ?? 0;
 }
 
 // StarOver and BreakStarOver have zero-slope alpha keys on frames 0, 2, 17,

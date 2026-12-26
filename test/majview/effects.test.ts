@@ -65,6 +65,10 @@ describe('Game judgment effects', () => {
       const calls = render(critical, 1 + frame / 60).judges.draw.mock.calls;
       expect(calls[0][0]).toBe('judge_text_break_2600');
       expect(calls[1]?.[0]).toBe(frame % 4 >= 2 ? 'judge_text_break_2600_shine' : undefined);
+      if (calls[1]) {
+        expect(calls[1][9]).toBeCloseTo(1.3 * 0.79);
+        expect(calls[1][10]).toBeCloseTo(0.105);
+      }
     }
     expect(render(critical, 1 + 13 / 60).judges.draw.mock.calls[0][6]).toBeCloseTo(0.5);
     expect(render(critical, 1 + 16 / 60).judges.draw).not.toHaveBeenCalled();

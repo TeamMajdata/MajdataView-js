@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Board } from '../../src/core/renderer.js';
 import { compileChart } from '../../src/core/simai.js';
 import {
-  autoHiddenArrows, guideAlpha, guidePose, slideFadeIn, slideProgress,
+  autoHiddenArrows, guideAlpha, guidePose, hiddenArrows, slideFadeComplete, slideFadeIn, slideProgress,
   slideResultAlpha, slideResultBrightness, slideResultTexture, starSpin,
 } from '../../src/core/slideMotion.js';
 import { lanePoint } from '../../src/core/geometry.js';
@@ -35,6 +35,32 @@ describe('SlideBase and SingleSlideBase', () => {
     expect(slideFadeIn(n, (1 - 3.926913 / 30 + 0.95) / 2, 30)).toBeCloseTo(0.25);
     expect(slideFadeIn(n, 0.955, 100)).toBe(0);
     expect(slideFadeIn(n, 0.97, 100)).toBe(1);
+  });
+
+  it('uses the same Single boundary to finish fading and enable break shading', () => {
+    // 0.35f - 0.05f rounds just below 0.30f, while 1f - 0.05f equals 0.95f.
+    const early = { ...slide(), time: 0.35 };
+    expect(slideFadeComplete(early, 0.3)).toBe(true);
+    expect(slideFadeIn(early, 0.3, 10)).toBe(1);
+    expect(slideFadeComplete(slide(), 0.95)).toBe(false);
+    expect(slideFadeComplete(slide(), 0.951)).toBe(true);
+  });
+
+  it('matches Game samples well into a song on a short path and its double loop', () => {
+    const clock = { time: 127.88, travel: 127.97375, end: 128.22375 };
+    const wifi = { ...slide('3w7[2:1]'), ...clock };
+    expect(slideFadeIn(wifi, 30679 / 240, 30)).toBeCloseTo(0.9898142, 6);
+    const guides = draw(wifi, 30709 / 240, 30).stars;
+    expect(guides).toHaveLength(3);
+    for (const star of guides) {
+      expect(star[4]).toBeCloseTo(1.29117846, 6);
+      expect(star[6]).toBeCloseTo(0.7911784, 6);
+    }
+    const [loop] = draw({ ...slide('1qq6[2:1]'), ...clock }, 30772 / 240, 30).stars;
+    expect(loop[1]).toBeCloseTo(-378.61171, 3);
+    expect(loop[2]).toBeCloseTo(160.05341, 3);
+    const [chain] = draw({ ...slide('1-4q7[2:1]'), ...clock }, 30727 / 240, 30).stars;
+    expect(chain[2]).toBeCloseTo(204.03688, 3);
   });
 
   it('grows the guide from zero opacity and includes both ends in its movement', () => {
@@ -76,6 +102,22 @@ describe('SlideBase and SingleSlideBase', () => {
     expect(Math.cos(middle.angle + Math.PI / 10)).toBeCloseTo(1, 3);
   });
 
+  it('follows Unity Slerp at exact half-turns, including every same-lane V', () => {
+    // Unity 6000.3.17f1 Quaternion.SlerpUnclamped(Euler(a+18), Euler(b+18), .5).
+    // Sign is inverted in View because its Y axis points downwards.
+    const z = (angle: number) => ((-angle * 180 / Math.PI) % 360 + 360) % 360;
+    const sameLane = [175.5, 130.5, 85.5, 220.5, 175.5, 130.5, 85.5, 220.5];
+    for (const [i, expected] of sameLane.entries()) {
+      const path = slide((i + 1) + 'v' + (i + 1) + '[2:1]').slidePath;
+      expect(z(guidePose(path, 10.5 / 20).angle)).toBeCloseTo(expected, 4);
+    }
+    const midpoints = [108, 153, 18, 63, 108, 153, 18, 63, 288];
+    for (const [i, expected] of midpoints.entries()) {
+      const stars = [45 * i, (45 * i + 180) % 360].map((a) => ({ x: 0, y: 0, angle: -a * Math.PI / 180 }));
+      expect(z(guidePose({ stars }, 0.5).angle)).toBeCloseTo(expected, 4);
+    }
+  });
+
   it('advances by judge areas in autoplay and by recorded events on a backward seek', () => {
     const n = slide();
     expect([0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => autoHiddenArrows(n.slidePath, t)))
@@ -103,6 +145,42 @@ describe('SlideBase and SingleSlideBase', () => {
     expect(starSpin(instant, 0.1 - lead, 10, 0.265)).toBeCloseTo(0.6 * Math.PI);
     expect(guideAlpha(n, n.time)).toBe(0);
     expect(slideProgress(n, n.end)).toBe(1);
+  });
+
+  it('includes the first rotating frame and the pool lead of reverse stars', () => {
+    const [star] = compile('1-3[2:1]');
+    // TapDrop at 120 Hz. Reverse stars with a very high HS still spawn
+    // 150 ms before the 150 ms minimum approach window.
+    for (const [speed, first, headAngle] of [
+      [10, 32, 1.6775798], [-10, 14, 2.0168657],
+      [100, 112, 0.16964292], [-100, 85, 0.6785716],
+    ]) {
+      expect(starSpin(star, (first - 1) / 120 - 1, speed, 0.265, 120)).toBeCloseTo(0);
+      expect(starSpin(star, first / 120 - 1, speed, 0.265, 120)).toBeCloseTo(0.01884921, 6);
+      expect(starSpin(star, 0, speed, 0.265, 120)).toBeCloseTo(headAngle, 5);
+    }
+    const [still] = compile('1$');
+    const [spinning] = compile('1$$');
+    expect(starSpin(still, 0, 10, 0.265)).toBe(0);
+    expect(starSpin(spinning, 0, -100, 0.265)).toBeCloseTo(0.3 * 440 * Math.PI / 180);
+    expect(starSpin({ ...star, kind: 'tap', slideHead: true }, 0, 10, 0.265, 120)).toBeCloseTo(1.6775798, 5);
+  });
+
+  it('keeps the previous erase count on the low side of a Single area boundary', () => {
+    const n = slide();
+    const erased = (t: number) => hiddenArrows(n, t, slideProgress(n, t));
+    expect([1.7, 1.9, 1.901, 2.1, 2.101].map(erased)).toEqual([4, 4, 7, 7, 12]);
+  });
+
+  it('chooses track and guide variants independently of the EX or break star head', () => {
+    for (const [path, suffix] of [
+      ['1x-5[2:1]', ''], ['1b-5[2:1]', ''], ['1x-5[2:1]b', '_break'],
+      ['1-5[2:1]/2-6[2:1]', '_each'], ['1-5[2:1]m', '_mine'],
+    ]) {
+      const { bars, stars } = draw(slide(path), 1.25);
+      expect(bars[0][0], path).toBe('slide' + suffix);
+      expect(stars[0][0], path).toBe('star' + suffix);
+    }
   });
 });
 
@@ -132,7 +210,11 @@ describe('SlideOK', () => {
     expect(slideResultAlpha(25 / 60)).toBe(0);
     expect(slideResultBrightness(2 / 60)).toBeCloseTo(1.6);
     expect(slideResultBrightness(4 / 60)).toBeCloseTo(0.9);
-    expect(draw(slide('1-5[2:1]b'), 2.5 + 2 / 60).results[1].at(-1)).toBe('add');
+    const pulse = draw(slide('1-5[2:1]b'), 2.5 + 2 / 60).results;
+    expect(pulse).toHaveLength(1);
+    expect(pulse[0].slice(7, 9)).toEqual([0xffffff, 'normal']);
+    expect(pulse[0][9]).toBeCloseTo(1.6 * 0.79);
+    expect(pulse[0][10]).toBeCloseTo(0.105);
   });
 
   it('selects the correct replay grade, direction and default Perfect texture with old-skin fallbacks', () => {

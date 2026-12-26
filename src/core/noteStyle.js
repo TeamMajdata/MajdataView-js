@@ -22,7 +22,3 @@ export function variant(note) {
   if (note.brk) return '_break';
   return note.each ? '_each' : '';
 }
-
-export function shine(time) {
-  return 0.15 * (1 - Math.cos((time * 2 * Math.PI) / 0.26667));
-}
