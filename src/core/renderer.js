@@ -3,6 +3,10 @@ import animations from './generated/effects.json' with { type: 'json' };
 import { createHanabiRays } from './hanabi.js';
 import { clamp, laneAngle, lanePoint, sensorPoint } from './geometry.js';
 import { displayIndex, hanabiTimeline, holdSpan, lowerBound, upperBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
+import {
+  guideAlpha, guidePose, hiddenArrows, slideFadeIn, slideProgress,
+  slideResultAlpha, slideResultBrightness, slideResultTexture, starSpin,
+} from './slideMotion.js';
 
 async function loadSkin(skinBase) {
   const base = new URL(skinBase, document.baseURI);
@@ -58,18 +62,6 @@ function shine(time) {
 }
 function exTint(n) {
   return n.each || n.brk ? 0xfffe77 : n.kind === 'star' ? 0xacfbff : 0xfface1;
-}
-
-// Play SlideBase：到达时刻前 3.926913/流速 开始淡入，最多 0.2 秒淡到 0.5（wifi 淡到 1），
-// 保持到到达前 0.05 秒再完全不透明
-function slideFadeIn(n, time, speed, wifi) {
-  const complete = n.time - 0.05;
-  if (time > complete) return 1;
-  const start = n.time - 3.926913 / Math.abs(speed);
-  if (time < start) return 0;
-  const duration = clamp(complete - start, 0, 0.2),
-    max = wifi ? 1 : 0.5;
-  return duration > 0 && time < start + duration ? (max * (time - start)) / duration : max;
 }
 
 function variant(note) {
@@ -384,12 +376,7 @@ export class Board {
           ? '_double_mine'
           : style + '_double'
       : style;
-    const rotation =
-      n.kind === 'star'
-        ? angle + (elapsed * Math.PI) / Math.max(0.05, n.spinPeriod)
-        : n.rotate
-          ? angle - (elapsed * 400 * Math.PI) / 180
-          : angle;
+    const rotation = angle + (n.kind === 'star' || n.rotate ? starSpin(n, elapsed, speed, NOTE_APPEAR_RATE) : 0);
     this.notes.draw(key + suffix, p.x, p.y, rotation, scale);
     if (n.brk)
       this.notes.draw(key + suffix, p.x, p.y, rotation, scale, scale, shine(elapsed), 0xffffff, 'add');
@@ -493,76 +480,43 @@ export class Board {
     }
   }
   slide(n, time, speed) {
-    const tail = time - n.end,
-      style = variant(n);
+    const path = n.slidePath;
+    const tail = time - (n.judgement?.time ?? n.end);
     if (tail > 0) {
-      if (n.mine) return;
-      const s = n.segments.at(-1),
-        p = s.shape.just;
-      const right = s.shape.justRight;
-      const key = s.shape.wifi
-        ? 'just_wifi_' + ([7, 8, 1, 2].includes(s.to) ? 'u' : 'd')
-        : 'just_' + (['<', '>', '^'].includes(s.mark) ? 'curv' : 'str') + '_' + (right ? 'r' : 'l');
-      this.slideOk.draw(
-        key,
-        p.x,
-        p.y,
-        p.angle,
-        1,
-        1,
-        Math.min(clamp(tail / 0.033), clamp((0.383 - tail) / 0.133)),
-      );
+      const alpha = slideResultAlpha(tail);
+      if (!alpha) return;
+      const grade = n.judgement?.grade ?? 7;
+      const p = path.just;
+      const key = slideResultTexture(path.justStyle, grade, this.skin);
+      const brightness = n.brk && grade === 7 ? slideResultBrightness(tail) : 1;
+      const tint = Math.round(Math.min(1, brightness) * 255) * 0x010101;
+      this.slideOk.draw(key, p.x, p.y, p.angle, 1, 1, alpha, tint);
+      if (brightness > 1)
+        this.slideOk.draw(key, p.x, p.y, p.angle, 1, 1, alpha * (brightness - 1), 0xffffff, 'add');
       return;
     }
-    // 从最后一段、每段从最后一个箭头往前画：后画的在上面，所以先滑到的部分盖在后滑到的上面
-    // （ppqqpq 这类绕回来和自己重叠的星星，重叠处显示先经过的那一圈）
-    for (let i = n.segments.length - 1; i >= 0; i--) {
-      const seg = n.segments[i],
-        shape = seg.shape;
-      if (time > seg.end) continue;
-      const progress = clamp((time - seg.start) / Math.max(0.00001, seg.end - seg.start));
-      const alpha = slideFadeIn(n, time, speed, shape.wifi);
-      const bars = shape.bars;
-      const cursor = progress * (shape.wifi ? bars.length - 1 : bars.length);
-      const first = Math.ceil(cursor);
-      const drawBars = (opacity, blend) => {
-        for (let j = bars.length - 1; j >= first; j--) {
-          const b = bars[j];
-          const key = shape.wifi ? 'wifi' + style + '_' + j : 'slide' + style;
-          this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, opacity, 0xffffff, blend);
-        }
-      };
-      drawBars(alpha, 'normal');
-      if (n.brk && time >= n.time) drawBars(shine(time - n.time), 'add');
-      if (time < n.time || (i > 0 && time < seg.start)) continue;
-      const opacity =
-        time < seg.start ? clamp((time - n.time) / Math.max(0.001, seg.start - n.time), 0.5, 1) : 1;
-      if (shape.wifi) {
-        shape.ends.forEach((target, k) =>
-          this.guide(shape.start, target, progress, opacity, n, laneAngle(seg.to + k)),
-        );
-      } else {
-        const j = Math.min(bars.length - 1, Math.floor(cursor));
-        const a = j === 0 ? shape.start : bars[j - 1],
-          b = bars[j],
-          fraction = clamp(cursor - j);
-        const nextAngle = bars[Math.min(j + 1, bars.length - 1)].angle;
-        const delta = nextAngle - b.angle;
-        const rotation = b.angle + Math.atan2(Math.sin(delta), Math.cos(delta)) * fraction - Math.PI / 12;
-        this.guide(a, b, fraction, opacity, n, rotation);
-      }
+
+    const alpha = slideFadeIn(n, time, speed);
+    if (!alpha) return;
+    const style = variant(n);
+    const progress = slideProgress(n, time);
+    const first = hiddenArrows(n, time, progress);
+    const glow = n.brk && time > n.time - 0.05 ? shine(time) : 0;
+    // Draw backwards so the first pass of a loop covers the second one.
+    for (let j = path.bars.length - 1; j >= first; j--) {
+      const b = path.bars[j];
+      const key = path.wifi ? 'wifi' + style + '_' + j : 'slide' + style;
+      this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, alpha);
+      if (glow) this.trails.draw(key, b.x, b.y, b.angle, b.sx, b.sy, glow, 0xffffff, 'add');
     }
-  }
-  guide(a, b, p, alpha, n, rotation) {
-    this.stars.draw(
-      'star' + variant(n),
-      a.x + (b.x - a.x) * p,
-      a.y + (b.y - a.y) * p,
-      rotation,
-      alpha + 0.5,
-      alpha + 0.5,
-      alpha,
-    );
+    const opacity = guideAlpha(n, time);
+    if (!opacity) return;
+    const scale = opacity + 0.5;
+    for (let i = 0; i < (path.wifi ? 3 : 1); i++) {
+      const p = guidePose(path, progress, i);
+      this.stars.draw('star' + style, p.x, p.y, p.angle, scale, scale, opacity);
+      if (glow) this.stars.draw('star' + style, p.x, p.y, p.angle, scale, scale, glow * opacity, 0xffffff, 'add');
+    }
   }
   holdEffect(p, time) {
     const { rate, frames } = animations.hold;
