@@ -4,7 +4,7 @@ import { sensorPoint } from '../../src/core/geometry.js';
 import { indexReplay, type ReplayJudgement } from '../../src/core/replay';
 import { judgeNotes } from '../../src/core/replayNotes';
 import { displayIndex, touchDuration } from '../../src/core/timeline.js';
-import { drawTouch, drawTouchBorders, touchPose, TouchHoldBorders } from '../../src/core/touchMotion.js';
+import { buildTouchStacks, drawTouch, drawTouchBorders, touchPose, TouchHoldBorders } from '../../src/core/touchMotion.js';
 
 vi.mock('pixi.js', () => ({
   Container: class {
@@ -28,17 +28,19 @@ const hold = { ...touch, kind: 'touchHold', end: 2 };
 const recorder = () => ({ draw: vi.fn() });
 
 function render(notes: Note[], time: number, options: { skin?: object; fps?: number; auto?: number; scale?: number } = {}) {
+  const settings = { NoteSpeed: 75, TouchSpeed: 75, TouchScale: options.scale ?? 1 };
+  const index = displayIndex(notes, settings, options.fps ?? options.auto);
   const board = {
     skin: options.skin ?? atlas.sprites,
-    settings: { NoteSpeed: 75, TouchSpeed: 75, TouchScale: options.scale ?? 1 },
+    settings, touchStacks: buildTouchStacks(index),
     chart: options.auto ? { autoplayFrameRate: options.auto } : { replay: { frameRate: options.fps } },
     touches: recorder(), touchBorders: recorder(), holdBorders: recorder(), effects: recorder(), judges: recorder(),
   };
   const slots = new Map();
-  for (const entry of displayIndex(notes, board.settings).reverse()) {
+  for (const entry of index.reverse()) {
     if (time >= entry.from && time <= entry.to) drawTouch(board, entry.n, time, slots, entry);
   }
-  drawTouchBorders(board, slots);
+  drawTouchBorders(board, slots, time);
   return board;
 }
 
@@ -115,6 +117,26 @@ describe('TouchDrop and TouchHoldDrop', () => {
     const board = render([first, second], 1.5);
     expect(board.effects.draw).toHaveBeenCalledTimes(3);
     expect(board.effects.draw.mock.calls[0][7]).toBe(0x8fff96);
+  });
+
+  it('removes the front registration when a faster, later entrant finishes first', () => {
+    const slow = { ...hold, time: 0.9, speed: 0.5 };
+    const each = { ...touch, time: 1.25, end: 1.25, speed: 0.75, each: true };
+    const fast = { ...touch, speed: 2, brk: true };
+    const borders = (time: number) => render([slow, fast, each], time, { fps: 120 })
+      .touchBorders.draw.mock.calls.map(([key]) => key);
+    expect(borders(0.95)).toEqual(['toucheachborder_02', 'touch_break_border_3']);
+    // TouchBorder.Remove drops the oldest item even though the Break ended.
+    expect(borders(1.1)).toEqual(['touch_break_border_2']);
+    expect(borders(1.25)).toEqual([]);
+    expect(borders(1.1)).toEqual(['touch_break_border_2']);
+  });
+
+  it('unregisters an early hit even when the fans never became visible at extreme HS', () => {
+    const fast = { ...touch, speed: 40, judgement: { time: 118 / 120, grade: 7 } };
+    const queue = [fast, { ...hold, time: 1.04 }, { ...touch, time: 1.08, end: 1.08, brk: true }];
+    expect(render(queue, 117 / 120, { fps: 120 }).touchBorders.draw.mock.calls[0][0]).toBe('touch_break_border_2');
+    expect(render(queue, 118 / 120, { fps: 120 }).touchBorders.draw).not.toHaveBeenCalled();
   });
 
   it('uses the break material on fans only and switches it off at the first checked body frame', () => {

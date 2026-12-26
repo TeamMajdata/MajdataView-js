@@ -1,7 +1,7 @@
 import { NOTE_APPEAR_RATE, drawBreak, drawShine, variant } from './noteStyle.js';
 import { bindEachLines, drawLaneNote } from './laneMotion.js';
 import { createShineMesh, setSpriteFrame } from './spriteMaterial.js';
-import { drawTouch, drawTouchBorders, TouchHoldBorders } from './touchMotion.js';
+import { buildTouchStacks, drawTouch, drawTouchBorders, TouchHoldBorders } from './touchMotion.js';
 import { Application, Assets, Container, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js';
 import animations from './generated/effects.json' with { type: 'json' };
 import { sampleEffectSprite } from './effectSampling.js';
@@ -256,6 +256,7 @@ export class Board {
     this.chart = chart;
     this.settings = settings;
     this.index = displayIndex(chart.notes, settings, gameFrameRate(chart));
+    this.touchStacks = buildTouchStacks(this.index);
     this.eachLinks = bindEachLines(chart.notes);
     this.fires = hanabiTimeline(chart.notes);
     this.scores = scoreTimeline(chart.notes);
@@ -301,7 +302,7 @@ export class Board {
         } else if (n.kind.startsWith('touch')) this.touch(n, time, slots, e);
         else this.laneNote(n, time, e.speed, e);
       }
-      drawTouchBorders(this, slots);
+      drawTouchBorders(this, slots, time);
       if (classic) for (const e of visible) {
         if (e.n.kind === 'slide' && time < judgementTime(e.n)) this.slide(e.n, time, e.speed);
       }

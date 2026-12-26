@@ -4,7 +4,7 @@ import { clamp, sensorPoint } from './geometry.js';
 import { drawBreak, variant } from './noteStyle.js';
 import { firstSample, sensorId } from './replay';
 import { createSpriteMesh, setSpriteFrame } from './spriteMaterial.js';
-import { gameFrameRate, touchDuration } from './timeline.js';
+import { gameFrameRate, judgementTime, touchDuration, upperBound } from './timeline.js';
 
 const f32 = Math.fround;
 const headIgnore = f32(15 * f32(1 / 60));
@@ -55,35 +55,55 @@ function holdBorderKey(skin, note, released) {
   return skin.touchhold_border ? 'touchhold_border' : 'touchholdborder';
 }
 
-// Sprites are sorted by note timing. Occupancy follows the order the fans
-// first appeared, with Touch registered before TouchHold on the same update.
-function register(queue, entry) {
-  let pos = 0;
-  while (pos < queue.length) {
-    const other = queue[pos];
-    const order = entry.registered - other.registered ||
-      Number(entry.n.kind === 'touchHold') - Number(other.n.kind === 'touchHold') ||
-      entry.index - other.index;
-    if (order < 0) break;
-    pos++;
-  }
-  if (pos >= 3) return;
-  for (let i = Math.min(2, queue.length); i > pos; i--) queue[i] = queue[i - 1];
-  queue[pos] = entry;
-}
-
 function stackKey(note, number) {
   if (note.brk) return 'touch_break_border_' + number;
   return (note.each ? 'toucheachborder_0' : 'touchborder_0') + number;
 }
 
-export function drawTouchBorders(board, slots) {
+// TouchBorder.Remove always removes the first registration, even when a
+// faster note overtakes a long hold. Reconstruct that FIFO once per chart.
+// Unregister runs in OnPreUpdate, before either pool registers new fans.
+export function buildTouchStacks(entries) {
+  const bySensor = new Map();
+  for (const { n, index, registered } of entries) {
+    if (registered == null) continue;
+    const id = sensorId(n.area, n.lane);
+    if (!bySensor.has(id)) bySensor.set(id, []);
+    const changes = bySensor.get(id);
+    const end = judgementTime(n);
+    changes.push({ time: end, phase: 0, index });
+    if (registered < end)
+      changes.push({ time: registered, phase: n.kind === 'touch' ? 1 : 2, index, n });
+  }
+  const stacks = new Map();
+  for (const [id, changes] of bySensor) {
+    changes.sort((a, b) => a.time - b.time || a.phase - b.phase || a.index - b.index);
+    const queue = [], states = [];
+    let head = 0;
+    for (const { time, n } of changes) {
+      if (n) queue.push(n);
+      else if (head < queue.length) head++;
+      const second = queue[head + 1] && stackKey(queue[head + 1], 2);
+      const third = queue[head + 2] && stackKey(queue[head + 2], 3);
+      const previous = states.at(-1);
+      if (previous?.second !== second || previous?.third !== third) states.push({ time, second, third });
+    }
+    if (states.length) stacks.set(id, states);
+  }
+  return stacks;
+}
+
+const changeTime = (change) => change.time;
+export function drawTouchBorders(board, slots, time) {
   const scale = board.settings.TouchScale ?? 1;
-  for (const { point, queue, heldTime, headGrade } of slots.values()) {
-    // TouchBorder.Refresh uses queue[1] and queue[2], independently of mines.
-    if (queue[1]) board.touchBorders.draw(stackKey(queue[1].n, 2), point.x, point.y, 0, scale);
-    if (queue[2]) board.touchBorders.draw(stackKey(queue[2].n, 3), point.x, point.y, 0, scale);
-    if (heldTime != null) drawHoldEffect(board.effects, point, heldTime, headGrade);
+  for (const [id, { point, start, headGrade }] of slots) {
+    const states = board.touchStacks.get(id);
+    if (states) {
+      const state = states[upperBound(states, time, changeTime) - 1];
+      if (state?.second) board.touchBorders.draw(state.second, point.x, point.y, 0, scale);
+      if (state?.third) board.touchBorders.draw(state.third, point.x, point.y, 0, scale);
+    }
+    if (start != null) drawHoldEffect(board.effects, point, time, headGrade);
   }
 }
 
@@ -100,7 +120,7 @@ function bodyStarted(note, time, fps) {
 
 export function drawTouch(board, note, time, slots, entry) {
   const p = sensorPoint(note.area, note.lane);
-  if (time >= (note.judgement?.time ?? note.end)) {
+  if (time >= judgementTime(note)) {
     drawJudgement(board, note, p, time, entry);
     return;
   }
@@ -112,7 +132,7 @@ export function drawTouch(board, note, time, slots, entry) {
   const id = sensorId(note.area, note.lane);
   let slot = slots.get(id);
   if (!slot) {
-    slot = { point: p, queue: [] };
+    slot = { point: p };
     slots.set(id, slot);
   }
   // One HoldEffectDisplayer per sensor. Later holds don't restart a running
@@ -121,12 +141,10 @@ export function drawTouch(board, note, time, slots, entry) {
     const start = note.judgement?.headTime ?? note.time;
     if (slot.start == null || start <= slot.start) {
       slot.start = start;
-      slot.heldTime = time;
       slot.headGrade = note.judgement?.headGrade;
     }
   }
   if (!pose) return;
-  register(slot.queue, entry);
   const fps = gameFrameRate(board.chart);
   // A mine skips BodyCheck. Only MineHeadCheck can change its fan material,
   // and autoplay can judge its head before that check ever runs.
