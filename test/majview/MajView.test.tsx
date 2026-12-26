@@ -98,3 +98,92 @@ it('downloads the video again after an error, and gives up if it fails right awa
   expect(load).toHaveBeenCalledTimes(2);
   load.mockRestore();
 });
+
+const replay = [
+  { version: 1, inputId: 128, state: 1, timestampMs: -60 },
+  { version: 1, inputId: 128, state: 0, timestampMs: 40 },
+  { version: 1, inputId: 1, state: 1, timestampMs: 500 },
+];
+
+it('uses provided IO in preference to a URL, rejudges live edits and returns to autoplay', async () => {
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  const render = (changes: Partial<MajViewProps>) =>
+    act(async () => root.render(<MajView {...props} {...changes} />));
+  await render({ replay, replayUrl: '/unused' });
+  expect(request).not.toHaveBeenCalled();
+  expect(container.querySelector('.majview-replay')?.textContent).toBe('回放');
+  const initial = board.setChart.mock.lastCall![0];
+  expect(initial.notes.map((n: { judgement: { grade: number } }) => n.judgement.grade)).toEqual([10, 7, 0, 0]);
+  expect(initial.replay.presses[128]).toEqual([{ start: -0.06, end: 0.04 }]);
+
+  await render({ replay, chartText: '&inote_1=(120){4}3,2,' });
+  const edit = board.setChart.mock.lastCall![0];
+  expect(edit.replay).toBe(initial.replay);
+  expect(edit.notes[0].judgement).toEqual({ time: 0.15, grade: 0 });
+  expect(initial.notes[0].judgement.grade).toBe(10);
+
+  await render({ replay: null });
+  expect(board.setChart.mock.lastCall![0].notes[0].judgement).toBeUndefined();
+  expect(container.querySelector('.majview-replay')).toBeNull();
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it('cancels replaced replay requests and applies a seek that arrived during loading', async () => {
+  let resolve!: (response: Response) => void;
+  const request = vi.fn()
+    .mockReturnValueOnce(new Promise<Response>((done) => { resolve = done; }))
+    .mockResolvedValueOnce(Response.json({ records: replay }));
+  vi.stubGlobal('fetch', request);
+  const onReplayError = vi.fn();
+  const render = (replayUrl: string) => act(async () => root.render(
+    <MajView {...props} replayUrl={replayUrl} onReplayError={onReplayError} seekTo={{ seconds: 0.6, key: 1 }} />,
+  ));
+  await render('/pending');
+  const signal = request.mock.calls[0][1].signal;
+  expect(board.setChart).not.toHaveBeenCalled();
+  await render('/other');
+  expect(signal.aborted).toBe(true);
+  expect(board.setChart).toHaveBeenCalledOnce();
+  expect(board.render).toHaveBeenLastCalledWith(0.6);
+  await act(async () => resolve(new Response(null, { status: 404 })));
+  expect(onReplayError).not.toHaveBeenCalled();
+  expect(board.setChart).toHaveBeenCalledOnce();
+});
+
+it('surfaces bad recordings separately from chart errors and recovers on a new play', async () => {
+  const onReplayError = vi.fn(), onTextError = vi.fn();
+  const render = (data: MajViewProps['replay']) => act(async () => root.render(
+    <MajView {...props} replay={data} onReplayError={onReplayError} onTextError={onTextError} />,
+  ));
+  await render({ records: null });
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('回放加载失败');
+  expect(onReplayError).toHaveBeenCalledWith(expect.any(Error));
+  expect(onTextError).toHaveBeenLastCalledWith(null);
+  expect(container.querySelector('button[aria-label="播放"]')?.hasAttribute('disabled')).toBe(true);
+  expect(board.setChart).not.toHaveBeenCalled();
+  await render(new Uint8Array([129, 128, 0, 0, 0, 0]));
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  expect(board.setChart.mock.lastCall![0].notes[0].judgement).toEqual({ time: 0, grade: 7 });
+});
+
+it('loads a single mmfcapi play and only re-requests when its identity changes', async () => {
+  const first = '123456789abcdef012345678', second = '23456789abcdef0123456789';
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ playRecordId: first, records: replay }))
+    .mockResolvedValueOnce(Response.json({ code: 40400, message: 'No such replay' }, { status: 404 }));
+  vi.stubGlobal('fetch', request);
+  const onReplayError = vi.fn();
+  const render = (playRecordId: string) => act(async () => root.render(
+    <MajView {...props} replayApiBase="/api3/api" playRecordId={playRecordId} onReplayError={onReplayError} />,
+  ));
+  await render(first);
+  expect(request.mock.calls[0][0]).toBe('/api3/api/maiscore/' + first + '/record');
+  expect(board.setChart.mock.lastCall![0].notes[0].judgement.grade).toBe(10);
+  await render(first);
+  expect(request).toHaveBeenCalledOnce();
+  await render(second);
+  expect(request.mock.calls[1][0]).toBe('/api3/api/maiscore/' + second + '/record');
+  expect(onReplayError).toHaveBeenCalledWith(expect.objectContaining({ status: 404 }));
+  expect(container.querySelector('.majview-replay')).toBeNull();
+});

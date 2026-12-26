@@ -26,6 +26,8 @@ import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX, ARROW_SEEK_SEC, ARROW_STEP_SEC, BRIG
 import { createPerf, perfForced } from './core/perf.js';
 import { loadChartText } from './core/chartCache';
 import { VideoSync } from './core/videoSync';
+import { decodeReplay, indexReplay, loadReplay, type ReplayData, type ReplayInputs } from './core/replay';
+import { withReplay } from './core/replayChart';
 import { clamp } from './core/geometry.js';
 import { loadSettings, saveSettings, type ViewSettings } from './core/settings';
 import MajViewSettings from './MajViewSettings';
@@ -46,7 +48,7 @@ function mark(name: string) {
   }
 }
 
-type Chart = ReturnType<typeof compileChart>;
+type Chart = ReturnType<typeof compileChart> & { replay?: ReplayInputs };
 /** loading：加载谱面；ready：可以播放；buffering：第一次播放，正在下载音乐；error：失败 */
 type Status = 'loading' | 'ready' | 'buffering' | 'error';
 
@@ -129,6 +131,16 @@ export interface MajViewProps {
    * 之后的每次变化只重编译并热换谱面，不重载音频、不跳播放位置。
    */
   chartText?: string;
+  /** mmfcapi 的输入记录或 6 字节格式的二进制数据。传入后优先于 replayUrl。 */
+  replay?: ReplayData | null;
+  /** 单次游玩的 ObjectId。未提供 replay 或 replayUrl 时从 mmfcapi 加载。 */
+  playRecordId?: string | null;
+  /** mmfcapi 的接口根路径，默认 /api。MajdataNet 反代可传 /api3/api。 */
+  replayApiBase?: string;
+  /** 宿主提供的回放地址，返回 JSON 或 application/octet-stream。 */
+  replayUrl?: string;
+  /** 回放不存在或下载、解析失败时触发。不会自动切换为全 Perfect 预览。 */
+  onReplayError?: (error: Error) => void;
   /** 音乐（mp3）的地址 */
   trackUrl: string;
   /** 背景 PV 的地址；没有就不挂视频 */
@@ -214,6 +226,7 @@ export default function MajView(props: MajViewProps) {
 
 function Player({
   chartUrl, chartText, trackUrl, videoUrl, title, artist, level, cover, onCoverError,
+  replay, replayUrl, playRecordId, replayApiBase, onReplayError,
   skinBase, settingsKey, mediaSession = true, active = true, jump, onMarkRange, onTime,
   settingsOpen: settingsOpenProp, onSettingsOpenChange, controlsHost, settingsHost, seekTo, command,
   onPlayingChange, showControls = true, showTimeline = false, timelineHost, showAnalyzer = false,
@@ -255,6 +268,11 @@ function Player({
   /** 编辑器给的实时谱面文本；用 ref 是为了不在每次输入时重跑整个加载流程 */
   const chartTextRef = useRef(chartText);
   chartTextRef.current = chartText;
+  const onReplayErrorRef = useRef(onReplayError);
+  onReplayErrorRef.current = onReplayError;
+  const playRequest = useMemo(() => playRecordId == null ? null
+    : { playRecordId, apiBase: replayApiBase }, [playRecordId, replayApiBase]);
+  const replayRequest = replay == null ? replayUrl ?? playRequest : null;
   /** 每帧上报时间给页面；走 ref 免得 frame() 的依赖里多一项 */
   const onTimeRef = useRef(onTime);
   onTimeRef.current = onTime;
@@ -322,7 +340,7 @@ function Player({
   const [chart, setChart] = useState<Chart | null>(null);
   const [status, setStatus] = useState<Status>('loading');
   // 错误只记原因，文案在渲染时翻译
-  const [error, setError] = useState<{ track?: boolean; detail?: string }>({});
+  const [error, setError] = useState<{ track?: boolean; replay?: boolean; detail?: string }>({});
   /** 加一就会重新走一遍完整加载：首次编译失败后靠它把状态救回来 */
   const [reloadKey, setReloadKey] = useState(0);
   /** 编辑时文本编译不过：画面继续显示上一版，但要把错误提示出来 */
@@ -629,7 +647,7 @@ function Player({
     // 上一条谱面的频谱结果作废（Worker 可能还在跑）
     spectrumIdRef.current += 1;
     setPlaying(false);
-    setRate(1);
+    setRate(rateProp ?? 1);
     setStatus('loading');
     setError({});
     setTextError(null);
@@ -642,8 +660,21 @@ function Player({
         const text = chartTextRef.current ?? (chartUrl ? await loadChartText(chartUrl, signal) : '');
         if (signal.aborted) return;
         mark('majview:chart-response');
-        const compiled = compileForView(text, level, allowEmptyChart);
-        if (signal.aborted) return;
+        let compiled = compileForView(text, level, allowEmptyChart);
+        if (replay != null || replayRequest != null) {
+          try {
+            const events = replay != null ? decodeReplay(replay) : await loadReplay(replayRequest!, signal);
+            if (signal.aborted) return;
+            compiled = withReplay(compiled, indexReplay(events));
+          } catch (cause) {
+            if (signal.aborted) return;
+            const error = cause instanceof Error ? cause : new Error(String(cause));
+            setError({ replay: true, detail: error.message });
+            setStatus('error');
+            onReplayErrorRef.current?.(error);
+            return;
+          }
+        }
         mark('majview:chart-compiled');
         chartRef.current = compiled;
         previewTimeRef.current = chartStart(compiled);
@@ -662,7 +693,7 @@ function Player({
     }
     void load();
     return () => controller.abort();
-  }, [chartUrl, level, dropTransport, prepareTrack, scheduleTrack, reloadKey, allowEmptyChart]);
+  }, [chartUrl, level, replay, replayRequest, dropTransport, prepareTrack, scheduleTrack, reloadKey, allowEmptyChart]);
 
   /**
    * 编辑器里每敲一下都要更新画面：只重编译并热换谱面。
@@ -691,6 +722,7 @@ function Player({
     let compiled: Chart;
     try {
       compiled = compileForView(chartText, level, allowEmptyChart);
+      if (chartRef.current.replay) compiled = withReplay(compiled, chartRef.current.replay);
       setTextError(null);
     } catch (err) {
       // 画面保留上一版，但要让用户知道现在这份文本编译不过
@@ -699,6 +731,8 @@ function Player({
       return;
     }
     chartRef.current = compiled;
+    beginRef.current = chartStart(compiled);
+    setBegin(beginRef.current);
     setChart(compiled);
     const transport = transportRef.current;
     if (transport) {
@@ -724,7 +758,7 @@ function Player({
     }
   }, [chartText, level, allowEmptyChart, playing, syncVideo, frame]);
 
-  // 和渲染器里的 combo 计数用同一份时间表：第 n 个元素结束时 combo 变成 n
+  // 连击跳转按结算顺序定位。回放断连时也能跳到第 n 个音符。
   const scores = useMemo(() => chart ? scoreTimeline(chart.notes) as { time: number }[] : [], [chart]);
 
   // 进度条上方的谱面密度：按 Seek 条的范围切 64 根柱，和 MajdataPlay 的 ChartAnalyzer 一致
@@ -746,7 +780,7 @@ function Player({
     else {
       const entry = scores[jump.value - 1];
       if (!entry) return;
-      // 稍微过一点，画面上 combo 正好显示成这个数；谱面时间要换回媒体时间
+      // 落在判定之后，将谱面时间换回媒体时间
       time = entry.time + firstOffsetRef.current + 0.001;
     }
     handledJump.current = jump.key;
@@ -941,7 +975,7 @@ function Player({
     if (!chartRef.current) return;
     handledSeekTo.current = seekTo.key;
     seekRef.current(Math.max(beginRef.current, seekTo.seconds));
-  }, [seekTo]);
+  }, [seekTo, chart]);
 
   /** 停止：先暂停再回开头（编辑器自己的 ■ 按钮用） */
   const stopAndRewind = () => {
@@ -1582,11 +1616,13 @@ function Player({
       <div className="majview-stage">
       {/* 物量分在左上、左下两个角：左上是总数和两种达成率，左下是各类音符已打 / 总数。
           渲染器按播放位置直接改文字 */}
+      {chart?.replay && <span className="majview-replay">{t('Replay')}</span>}
       <div ref={summaryRef} className="majview-counter majview-counter-top" hidden={!chart || !settings.Counter} aria-hidden="true" />
       <div ref={counterRef} className="majview-counter majview-counter-bottom" hidden={!chart || !settings.Counter} aria-hidden="true" />
       <div
         ref={sceneRef}
         className="majview-scene"
+        data-loaded={!!chart}
         // 开着手势时竖向留给音量/亮度，关掉后才把竖直滚动还给页面
         style={{ touchAction: gesturesEnabled ? 'none' : 'pan-y' }}
         onPointerDown={handlePointerDown}
@@ -1638,7 +1674,9 @@ function Player({
         <div ref={boardHostRef} className="majview-board" />
         {(status !== 'ready' || error.track) && (
           <div className="majview-message" role="status">
-            {error.track ? t('TrackFailed') : status === 'error'
+            {error.track ? t('TrackFailed') : error.replay
+              ? `${t('ReplayFailed')} ${error.detail ?? ''}`
+              : status === 'error'
               ? `${t('LoadFailed')} ${error.detail ?? ''}`
               : status === 'buffering' ? t('LoadingTrack') : t('Loading')}
           </div>

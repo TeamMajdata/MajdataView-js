@@ -112,6 +112,8 @@
 }
 .majview-background { overflow: hidden; border-radius: 50%; background: #262626; }
 .majview-board { clip-path: none; }
+/* Loading a different play must not leave a previous hit or combo under an error. */
+.majview-scene[data-loaded='false'] :is(.majview-board, .majview-combo) { visibility: hidden; }
 .majview-background img,
 .majview-background video { object-fit: contain; -webkit-user-drag: none; }
 .majview-background video { opacity: 0; background: #000; }
@@ -399,4 +401,24 @@
   line-height: 1.5;
   pointer-events: none;
   overflow-wrap: anywhere;
+}
+
+.majview-replay {
+  position: absolute;
+  top: .5rem;
+  right: .5rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: .35em;
+  color: #bcf5ff;
+  font-size: clamp(.625rem, 2.6cqmin, .875rem);
+  font-weight: 600;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+}
+.majview-replay::before {
+  content: '';
+  border-block: .35em solid transparent;
+  border-left: .55em solid currentColor;
 }
