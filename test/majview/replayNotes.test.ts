@@ -88,6 +88,19 @@ describe('Game head judgment on IORecorder timestamps', () => {
     }
   });
 
+  it.each(['b', 'm'])('spawns both copies of a folded head before the intervening %s head', (modifier) => {
+    const { notes } = compileChart({ first: 1, inote_1: `(120){4}1-5[4:1]/1${modifier}-3[4:1]/1-5[4:1],E` }, 0);
+    const heads = notes.filter((n) => n.kind === 'star');
+    expect(heads.map((n) => n.slideOrder)).toEqual([0, 1, 0]);
+    for (const fps of [undefined, 120]) {
+      const results = judgeNotes(notes, indexReplay([down(0), down(128), up(0, 1.08), up(128, 1.08)], fps));
+      // The two 1-5 heads consume the button and sensor. The Break times
+      // out, or the mine is avoided, before the tracks report separately.
+      expect(heads.map((n) => results.get(n)?.grade)).toEqual([7, modifier === 'm' ? 7 : 0, 7]);
+      if (fps) expect(results.get(heads[1])?.time).toBe((modifier === 'm' ? 127 : 139) / fps);
+    }
+  });
+
   it('respects lane FIFO and release / re-press pairs within one millisecond', () => {
     const notes = [tap(1, 1.1), tap(), tap(1, 1.2)];
     const [second, first, third] = play(notes, down(0, 1.1), up(0, 1.1), down(0, 1.1));

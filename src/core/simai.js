@@ -972,6 +972,7 @@ export function compileChart(fields, difficulty) {
 
   const parsed = parseChart(text);
   const notes = [];
+  let slideOrder = 0;
   const warnings = [];
   // The BPM at the start of the chart, which schedules the count-in clocks.
   const firstBpm = parsed.commaTimings.find((timing) => timing.bpm > 0)?.bpm ?? 0;
@@ -1011,6 +1012,9 @@ export function compileChart(fields, difficulty) {
       }
       const n = noteSpeedFields(note, time, speed, eachOf(note));
       n.kind = 'slide';
+      // NoteLoader creates each folded path once and spawns all of its
+      // heads together. Preserve the chart indices for seeking and export.
+      n.slideOrder = slideOrder++;
       n.travel = note.slideStart + offset;
       n.end = n.travel + note.slideTime;
       try {
@@ -1044,6 +1048,7 @@ export function compileChart(fields, difficulty) {
         if (n.kind === 'star') {
           n.slideHead = true;
           const slide = related[0];
+          n.slideOrder = slide.slideOrder;
           n.spinPeriod = slide.end - slide.travel;
           // NoteLoader.UpdateStarRotateSpeed uses a fixed length for WiFi.
           n.spinLength = slide.slidePath.wifi ? 20 : slide.slidePath.bars.length + 1;

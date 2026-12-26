@@ -12,6 +12,7 @@ type Note = {
   ex?: boolean;
   each?: boolean;
   slideHead?: boolean;
+  slideOrder?: number;
 };
 
 const FRAME = 1 / 60;
@@ -420,10 +421,11 @@ function judgeSampled<T extends Note>(notes: T[], inputs: ReplayInputs, fps: num
 
 /** Precompute Game's default modern judgments on the music clock for frame-independent seeking. */
 export function judgeNotes<T extends Note>(notes: readonly T[], inputs: ReplayInputs): Map<T, ReplayJudgement> {
-  // NoteLoader.NoteFolding enqueues ordinary notes before spawning the slide heads
-  // of the same timing point. Keep chart order within each of those two groups.
+  // NoteLoader queues ordinary notes first. All heads of a folded path
+  // take consecutive slots, even when other slides separate them in Simai.
   const targets = notes.filter((n) => n.kind !== 'slide')
-    .sort((a, b) => a.time - b.time || Number(slideHead(a)) - Number(slideHead(b)));
+    .sort((a, b) => a.time - b.time || Number(slideHead(a)) - Number(slideHead(b))
+      || (a.slideOrder ?? 0) - (b.slideOrder ?? 0));
   if (inputs.frameRate) return judgeSampled(targets, inputs, inputs.frameRate);
   const heads = judgeHeads(targets, inputs);
   const contacts = new Map<Note, ReplayPress[]>();
