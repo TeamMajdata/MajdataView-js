@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compileChart } from '../../src/core/simai.js';
 import { withAutoplay } from '../../src/core/replayChart';
-import { gameFrameRate, hanabiTimeline, scoreTimeline, soundEvents } from '../../src/core/timeline.js';
+import { chartStart, gameFrameRate, hanabiTimeline, scoreTimeline, soundEvents } from '../../src/core/timeline.js';
 
 function compile(token: string) {
   return compileChart({ first: 1, inote_1: '(120){4}' + token + ',' }, 0);
@@ -40,5 +40,35 @@ describe('autoplay preview clock', () => {
     for (const rate of [NaN, -1, Infinity, 0, 1001]) {
       expect(gameFrameRate(withAutoplay(compile('1'), rate))).toBe(60);
     }
+  });
+
+  it('keeps distinct judgment requests on consecutive updates, including fractional rates', () => {
+    const dense = compileChart({ first: 1.007, inote_1: '(120){#0.018}1,2,3,4,5,6,7,8,' }, 0);
+    const preview = withAutoplay(dense);
+    expect(soundEvents(preview).filter((e) => e.name === 'judge').map((e) => e.time))
+      .toEqual(Array.from({ length: 8 }, (_, i) => (60 + i) / 60));
+    for (const fps of [59.94, 60, 120, 144, 240]) {
+      const notes = [144, 145, 145, 146].map((frame) => ({
+        kind: 'tap', time: frame / fps, end: frame / fps, judgement: { time: frame / fps, grade: 7 },
+      }));
+      const events = soundEvents({ notes, replay: { frameRate: fps } });
+      expect(events.filter((e) => e.name === 'judge').map((e) => e.time))
+        .toEqual([144 / fps, 145 / fps, 146 / fps]);
+    }
+  });
+
+  it('plays a short Hold tail even when the chart has no second Answer sound', () => {
+    const preview = withAutoplay(compileChart({ first: 2.5, inote_1: '(120){4}1h[#0.01],' }, 0), 120);
+    const events = soundEvents(preview);
+    expect(events.filter((e) => e.name === 'answer').map((e) => e.time)).toEqual([2.5]);
+    expect(events.filter((e) => e.name === 'judge').map((e) => e.time)).toEqual([298 / 120, 302 / 120]);
+  });
+
+  it('keeps the first early head audible when it precedes the first clock tick', () => {
+    const fragment = withAutoplay(compileChart({ inote_1: '1,' }, 0));
+    expect(chartStart(fragment)).toBe(-1 / 60);
+    const hold = withAutoplay(compileChart({ first: -2, inote_1: '(120){4}1h[2:1],' }, 0));
+    expect(chartStart(hold)).toBe(-121 / 60);
+    expect(soundEvents(hold)[0]).toMatchObject({ name: 'judge', time: -121 / 60 });
   });
 });

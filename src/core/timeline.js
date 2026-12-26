@@ -19,7 +19,8 @@ export const channels = {
   clock: 'Clock',
 };
 
-// Play 按 60fps 处理音效：每种音效一帧最多请求一次，相隔不到一帧的 answer 合并成一个
+// AnswerSoundSchedule merges beats within 1/60 s. Judgment sounds are
+// requested once per Game update, which can run at a different rate.
 const FRAME = 1 / 60;
 
 const CLOCK_COUNT = 4;
@@ -46,9 +47,13 @@ export function clockTimes(chart) {
   return Array.from({ length: CLOCK_COUNT }, (_, i) => (early ? -(CLOCK_COUNT - i) : i) * interval);
 }
 
-/** 保留音乐起点前的预备拍和回放输入。 */
+/** 保留音乐起点前的预备拍、回放输入和首个自动判定。 */
 export function chartStart(chart) {
-  return Math.min(0, chart.replay?.events[0]?.time ?? 0, ...clockTimes(chart));
+  const start = Math.min(0, chart.replay?.events[0]?.time ?? 0, ...clockTimes(chart));
+  if (!chart.autoplayFrameRate) return start;
+  // An editor fragment can begin directly on a beat without a count-in.
+  // Include early head sounds in the transport's first scheduling window.
+  return chart.notes.reduce((begin, n) => Math.min(begin, n.judgement?.headTime ?? judgementTime(n)), start);
 }
 
 export function soundEvents(chart) {
@@ -114,16 +119,22 @@ export function soundEvents(chart) {
       if (hit(grade)) add(time, 'touch');
     } else if (n.kind === 'hold') {
       tap(result?.headTime ?? n.time, result?.headGrade ?? grade, n);
-      if (long) tap(time, grade);
+      // Even a sub-frame Hold can end on a later update than its head.
+      if (long || result) tap(time, grade);
     } else tap(time, grade, n);
     if (n.firework && hit(grade) && n.kind.startsWith('touch')) add(time, 'hanabi');
   }
   raw.sort((a, b) => a.time - b.time);
   const events = [];
   const last = new Map();
+  const fps = gameFrameRate(chart);
   for (const e of raw) {
     const previous = last.get(e.name);
-    if (previous && e.time - previous.time < Math.max(previous.length, FRAME)) {
+    const sampled = fps && e.name !== 'answer' && e.name !== 'clock';
+    const sameUpdate = previous && (sampled
+      ? Math.round(e.time * fps) === Math.round(previous.time * fps)
+      : e.time - previous.time < FRAME);
+    if (sameUpdate || (previous?.length > 0 && e.time < previous.time + previous.length)) {
       // 只有持续音（touchhold 的 riser）要把长度延到后一个的结尾；一次性的音效 length 是 0（播完为止），
       // 不能改：以前这里把相隔几毫秒的两个 tap 合并后的 judge / answer 设成了几毫秒长，响一下就被掐断
       if (previous.length > 0) previous.length = Math.max(previous.length, e.time + e.length - previous.time);
