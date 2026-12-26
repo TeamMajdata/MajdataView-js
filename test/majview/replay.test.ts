@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeReplay, indexReplay, loadReplay, sensorId, type ReplayData } from '../../src/core/replay';
+import { decodeReplay, frameAtOrAfter, indexReplay, loadReplay, sensorId, type ReplayData } from '../../src/core/replay';
 
 const press = { version: 1, inputId: 128, state: 1, timestampMs: 1000 };
 const release = { ...press, timestampMs: 1050, state: 0 };
@@ -7,6 +7,22 @@ const packed = [0x81, 128, 0xe8, 3, 0, 0, 1, 128, 0x1a, 4, 0, 0];
 const decoded = [{ inputId: 128, state: 1, time: 1 }, { inputId: 128, state: 0, time: 1.05 }];
 
 describe('mmfcapi GameIORecord / MajdataPlay IORecorder v1', () => {
+  it('samples exact frame boundaries without shifting the recorded click times', () => {
+    for (const rate of [59.94, 60, 120, 144, 240, 1000]) {
+      for (const frame of [-123, -1, 0, 1, 31, 1103, 29191]) {
+        const at = frame / rate;
+        expect(frameAtOrAfter(at, rate)).toBe(frame);
+        expect(frameAtOrAfter(at - 1e-7, rate)).toBe(frame);
+        expect(frameAtOrAfter(at + 1e-7, rate)).toBe(frame + 1);
+      }
+    }
+    const events = decodeReplay([{ ...press, timestampMs: 1001 }]);
+    expect(indexReplay(events, 120)).toMatchObject({ events, frameRate: 120 });
+    expect(events[0].time).toBe(1.001);
+    expect(indexReplay(events).frameRate).toBeUndefined();
+    for (const rate of [NaN, Infinity, 0, -1, 1001]) expect(() => indexReplay(events, rate)).toThrow('帧率');
+  });
+
   it('reads the documented button press from both score JSON and little-endian storage', () => {
     expect(decodeReplay({ records: [press, release] })).toEqual(decoded);
     expect(decodeReplay([press, release])).toEqual(decoded);

@@ -31,6 +31,8 @@ export interface ReplayInputs {
   events: ReplayEvent[];
   byInput: ReplayEvent[][];
   presses: ReplayPress[][];
+  /** Optional Game update rate. The recording itself has no frame boundaries. */
+  frameRate?: number;
 }
 
 export interface ReplayJudgement {
@@ -50,6 +52,14 @@ export interface ReplayJudgement {
 export const gameMilliseconds = (seconds: number) => Math.fround(Math.fround(seconds) * 1000);
 const frameMs = gameMilliseconds(1 / 60);
 export const frameWindow = (frames: number) => Math.fround(frames * frameMs);
+
+/** First update at or after a contact, with frame zero at the start of the music. */
+export function frameAtOrAfter(time: number, fps: number): number {
+  // Multiplication can push a time that is exactly on a frame just past it.
+  // Compare against the time actually sampled instead of rounding contact times.
+  const frame = Math.floor(time * fps);
+  return frame / fps < time ? frame + 1 : frame;
+}
 
 const RECORD_SIZE = 6;
 const MAX_RECORDS = Math.floor(1024 * 1024 / RECORD_SIZE);
@@ -109,7 +119,10 @@ export function decodeReplay(data: ReplayData, unit: 'ms' | 'ticks' = 'ms'): Rep
 }
 
 /** Build once per play. Preserve release / re-press order at the same timestamp. */
-export function indexReplay(source: readonly ReplayEvent[]): ReplayInputs {
+export function indexReplay(source: readonly ReplayEvent[], frameRate?: number): ReplayInputs {
+  if (frameRate !== undefined && (!Number.isFinite(frameRate) || frameRate < 1 || frameRate > 1000)) {
+    throw Error('回放判定帧率须在 1 到 1000 Hz 之间');
+  }
   const events: ReplayEvent[] = [];
   const byInput = Array.from({ length: 256 }, (): ReplayEvent[] => []);
   const presses = Array.from({ length: 256 }, (): ReplayPress[] => []);
@@ -123,7 +136,7 @@ export function indexReplay(source: readonly ReplayEvent[]): ReplayInputs {
     if (state) spans.push({ start: time, end: Infinity });
     else spans[spans.length - 1].end = time;
   }
-  return { events, byInput, presses };
+  return { events, byInput, presses, frameRate };
 }
 
 export class ReplayRequestError extends Error {
