@@ -2,6 +2,7 @@ import { Application, Assets, Container, Graphics, Mesh, MeshGeometry, Rectangle
 import animations from './generated/effects.json' with { type: 'json' };
 import { addJudgeFallbacks, drawHoldEffect, drawJudgement, heldAt } from './effects.js';
 import { createHanabiRays } from './hanabi.js';
+import { drawReplayInputs, replayFeedback } from './replayFeedback.js';
 import { clamp, laneAngle, lanePoint, sensorPoint } from './geometry.js';
 import { displayIndex, hanabiTimeline, holdSpan, lowerBound, upperBound, touchDuration, scoreTimeline, scoreAt } from './timeline.js';
 import {
@@ -231,6 +232,7 @@ export class Board {
     this.index = displayIndex(chart.notes, settings);
     this.fires = hanabiTimeline(chart.notes);
     this.scores = scoreTimeline(chart.notes);
+    this.feedback = chart.replay ? replayFeedback(chart.replay, chart.notes) : null;
     this.lastCount = -1;
   }
   /** 打开/关闭逐帧诊断（开发期用） */
@@ -270,6 +272,7 @@ export class Board {
         else this.laneNote(n, time, e.speed, e);
       }
       if (classic) for (const e of visible) if (e.n.kind === 'slide') this.slide(e.n, time, e.speed);
+      if (this.feedback && !this.hideNotes) drawReplayInputs(this.effects, this.feedback, time);
       const count = upperBound(this.scores, time, (entry) => entry.time);
       const combo = this.scores[count - 1]?.score.combo ?? 0;
       if (this.combo) this.combo.hidden = !this.settings.Combo || combo === 0;
