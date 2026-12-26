@@ -45,6 +45,8 @@ export interface ReplayJudgement {
   headTime?: number;
   headGrade?: number;
   held?: ReplayPress[];
+  /** First body update requesting the TouchHold riser, when sampled separately. */
+  riserStart?: number;
   slideStart?: number;
   slideProgress?: { time: number; hidden: number }[];
 }
