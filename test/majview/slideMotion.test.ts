@@ -58,7 +58,7 @@ describe('SlideBase and SingleSlideBase', () => {
     const n = slide('1-4[8:1]q7[4:1]');
     const path = n.slidePath;
     const turn = lanePoint(4);
-    const joint = path.stars.findIndex((p) => Math.hypot(p.x - turn.x, p.y - turn.y) < 0.01);
+    const joint = path.stars.findIndex((p: ReturnType<typeof lanePoint>) => Math.hypot(p.x - turn.x, p.y - turn.y) < 0.01);
     expect(joint).toBe(19);
     const poseTime = n.travel + (n.end - n.travel) * joint / (path.stars.length - 1);
     const stars = draw(n, poseTime).stars;

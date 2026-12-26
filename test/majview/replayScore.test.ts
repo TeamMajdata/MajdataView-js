@@ -65,7 +65,7 @@ describe('score timeline', () => {
       { kind: 'star', end: 1.1, judgement: { time: 1, grade: 7 } },
       { kind: 'slide', end: 2, judgement: { time: 2.1, grade: 7 } },
     ]);
-    const at = (t: number) => scoreAt(scores, upperBound(scores, t, (e) => e.time));
+    const at = (t: number) => scoreAt(scores, upperBound(scores, t, (e: { time: number }) => e.time));
     expect(at(0.99)).toMatchObject({ combo: 0, dxScore: 0, deluxe: 0 });
     expect(at(1.15)).toMatchObject({ combo: 0, dxScore: 6, counts: [2, 0, 0, 1, 0] });
     expect(at(2.1)).toMatchObject({ combo: 1, dxScore: 9, deluxe: 500 / 6 });

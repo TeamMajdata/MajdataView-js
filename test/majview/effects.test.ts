@@ -202,7 +202,8 @@ describe('Game judgment effects', () => {
     addJudgeFallbacks(atlas.sprites, create);
     expect(create).not.toHaveBeenCalled();
     const old: Record<string, unknown> = { normal: 'guide', break: 'guide' };
-    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+    const canvas = HTMLCanvasElement.prototype as { getContext(type: '2d'): CanvasRenderingContext2D | null };
+    const context = vi.spyOn(canvas, 'getContext')
       .mockReturnValue({ strokeText: vi.fn(), fillText: vi.fn() } as unknown as CanvasRenderingContext2D);
     try {
       addJudgeFallbacks(old, create);

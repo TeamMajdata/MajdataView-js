@@ -3,6 +3,9 @@ import paths from '../../src/core/generated/paths.json';
 import { lanePoint, sensorPoint, slideShape } from '../../src/core/geometry.js';
 import { slidePath } from '../../src/core/slidePath.js';
 
+type Bar = { x: number; y: number; angle: number };
+type Area = { sensors: number[]; on: number; finish: number; skippable: boolean };
+
 describe('Game disc coordinates', () => {
   it('places sensor hits at the NoteHelper radius, offset by half a key for D/E', () => {
     expect(sensorPoint('A', 2)).toEqual(lanePoint(2, 400));
@@ -48,7 +51,7 @@ describe('Game slide geometry', () => {
         }
         const shape = slideShape(start, mark, end, via);
         expect(shape.bars, id).toHaveLength(count);
-        expect(shape.bars.every((p) => [p.x, p.y, p.angle].every(Number.isFinite)), id).toBe(true);
+        expect(shape.bars.every((p: Bar) => [p.x, p.y, p.angle].every(Number.isFinite)), id).toBe(true);
         expect(shape.end.x, id).toBeCloseTo(lanePoint(end).x, 6);
         expect(shape.end.y, id).toBeCloseTo(lanePoint(end).y, 6);
       }
@@ -67,7 +70,7 @@ describe('Game slide geometry', () => {
       // 第一根和最后一根都在同一条线上（出去再回来），中间要经过圆心附近
       expect(Math.hypot(first.x - start.x, first.y - start.y), `${lane}v${lane} first`).toBeLessThan(80);
       expect(Math.hypot(last.x - start.x, last.y - start.y), `${lane}v${lane} last`).toBeLessThan(80);
-      const closest = Math.min(...shape.bars.map((bar) => Math.hypot(bar.x, bar.y)));
+      const closest = Math.min(...shape.bars.map((bar: Bar) => Math.hypot(bar.x, bar.y)));
       expect(closest, `${lane}v${lane} through the centre`).toBeLessThan(40);
     }
   });
@@ -126,7 +129,7 @@ describe('Game slide geometry', () => {
       expect(path.stars[8].y).toBeCloseTo(lanePoint(j).y);
       expect(path.bars[7].distance - path.bars[6].distance).toBeCloseTo(Math.PI * 30);
       expect(path.slideConst).toBeCloseTo(0.23210096);
-      expect(path.queues[0].map((a) => [a.sensors, a.on, a.finish, a.skippable])).toEqual([
+      expect(path.queues[0].map((a: Area) => [a.sensors, a.on, a.finish, a.skippable])).toEqual([
         [[i - 1], 2, 3, true], [[j - 1], 7, 10, false], [[k - 1], 16, 16, true],
       ]);
     }
@@ -140,7 +143,7 @@ describe('Game slide geometry', () => {
     expect(path.bars[30]).toEqual(first.conditional);
     expect(path.stars).toHaveLength(53);
     expect(path.slideConst).toBeCloseTo(0.05773562, 7);
-    expect(path.queues[0].map((a) => a.finish)).toEqual([4, 9, 12, 15, 18, 21, 26, 34, 38, 43, 46, 53]);
+    expect(path.queues[0].map((a: Area) => a.finish)).toEqual([4, 9, 12, 15, 18, 21, 26, 34, 38, 43, 46, 53]);
     expect(first.bars).toHaveLength(30);
     expect(last.bars).toHaveLength(19);
   });

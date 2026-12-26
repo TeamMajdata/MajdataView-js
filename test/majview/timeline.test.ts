@@ -166,9 +166,9 @@ describe('Game effect lifetimes', () => {
       { ...touch, kind: 'touchHold', end: 1.1 },
       { ...touch, time: 1.2, end: 1.2, lane: 2 },
     ], settings);
-    expect(entries.find((e) => e.n === touch)?.effectUntil).toBe(1.2);
-    expect(entries.find((e) => e.n === note)?.effectUntil).toBe(1.8);
-    expect(entries.find((e) => e.n.kind === 'touchHold')?.textUntil).toBeCloseTo(1.9);
+    expect(entries.find((e: { n: Note }) => e.n === touch)?.effectUntil).toBe(1.2);
+    expect(entries.find((e: { n: Note }) => e.n === note)?.effectUntil).toBe(1.8);
+    expect(entries.find((e: { n: Note }) => e.n.kind === 'touchHold')?.textUntil).toBeCloseTo(1.9);
   });
 
   it('uses actual judgement times for early visibility, late fireworks and the end of playback', () => {
@@ -177,7 +177,7 @@ describe('Game effect lifetimes', () => {
       touch, { ...touch, judgement: { grade: 14, time: 1.1 } },
       { ...touch, judgement: { grade: 3, time: 1.22 } },
     ];
-    expect(hanabiTimeline(notes).map((e) => e.time)).toEqual([1, 1.22]);
+    expect(hanabiTimeline(notes).map((e: { time: number }) => e.time)).toEqual([1, 1.22]);
     expect(chartDuration({ notes })).toBeCloseTo(2.62);
     const [early] = displayIndex([{ ...note, speed: 100, judgement: { time: 0.9, grade: 12 } }], settings);
     expect(early.from).toBe(0.9);
