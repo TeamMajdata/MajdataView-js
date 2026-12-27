@@ -236,7 +236,7 @@ export default function MajView(props: MajViewProps) {
 }
 
 function Player({
-  chartUrl, chartText, trackUrl, videoUrl, title, artist, level, cover, onCoverError,
+  chartUrl, chartText, trackUrl, videoUrl, title, artist, level, cover, onCoverError: onCoverErrorProp,
   replay, replayUrl, playRecordId, replayApiBase, replayFrameRate, autoplayFrameRate = 60, onReplayError,
   skinBase, settingsKey, mediaSession = true, active = true, jump, onMarkRange, onTime,
   settingsOpen: settingsOpenProp, onSettingsOpenChange, controlsHost, settingsHost, seekTo, command,
@@ -351,6 +351,9 @@ function Player({
   const arrowFastRef = useRef(false);
 
   const [boardReady, setBoardReady] = useState(false);
+  const [coverSrc, setCoverSrc] = useState(cover);
+  useEffect(() => setCoverSrc(cover), [cover]); // coverSrc使用auto-sync state的模式，自动从上游cover prop中同步内容
+  const onCoverError = onCoverErrorProp ?? (() => setCoverSrc(defaultCover(skinBase))); // 给onCoverError prop一个默认值，行为是使用默认封面。
   const [chart, setChart] = useState<Chart | null>(null);
   const [status, setStatus] = useState<Status>('loading');
   // 错误只记原因，文案在渲染时翻译
@@ -1673,7 +1676,7 @@ function Player({
 
   return (
     <div ref={rootRef} className="majview" onPointerMove={pokeByMouse} onPointerDown={pokeByMouse}>
-      <img className="majview-backdrop" src={cover} alt="" crossOrigin="anonymous" />
+      <img className="majview-backdrop" src={coverSrc} alt="" crossOrigin="anonymous" />
       {/* 性能信息覆盖层：设置里打开（或 ?perf=1）后出现 */}
       {perf && <div ref={perfRef} className="majview-perf" aria-hidden="true" />}
       {/* 判定盘所在的区域：比判定盘宽时（桌面），物量贴着这块区域的左边缘，放在判定盘外面的空位里 */}
@@ -1695,7 +1698,7 @@ function Player({
         onPointerCancel={handlePointerCancel}
       >
         <div className="majview-background">
-          <img src={showJudge ? defaultCover(skinBase) : cover} alt="" crossOrigin="anonymous" onError={onCoverError} />
+          <img src={showJudge ? defaultCover(skinBase) : coverSrc} alt="" crossOrigin="anonymous" onError={onCoverError} />
           {!showJudge && (
             <video
               key={videoAttempt}
