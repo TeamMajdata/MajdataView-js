@@ -147,6 +147,7 @@ pnpm replay:check "$PLAY_ID" --record record.json --reference game.json
 - `level` 从 0 开始。提供 `chartText` 时优先使用文本，修改文本热更新谱面和打击音。更改难度或音频地址会重新准备播放。谱面编译后会在空闲时预加载音频，首次出声应由用户点击触发。
 - `jump` 采用界面时间（含开头预备拍）或从 1 开始的连击数，`seekTo` 和 `onTime` 使用媒体绝对秒。命令和跳转每次传入不同的 `key`。完整契约见 [MajViewProps](src/MajView.tsx)。
 - 编辑器可传 `showControls={false}`、`showTimeline`、`timelineHost`、`settingsHost`、`command`、`rate`、`onTextError` 等。换掉整个工程时可用 React key 重建实例。
+- 传 `showJudgementText={false}` 可仅隐藏 PERFECT 等判定文字、BREAK 分数及 Slide/WiFi 完成箭头，不影响音符和其他命中特效。
 - 默认使用中文和原生倍速选择框。通过 `MajViewHost.Provider` 提供可选的 translate、SpeedMenu、log、error，见 [host.ts](src/host.ts)。Portal 仍使用这个上下文。
 - 默认沿用 MajViewSettingsV2 和旧设置迁移。可传独立的 `settingsKey`，或传 false 禁用持久化。切换皮肤目录或设置键会重建播放器。同页多个实例仅为需要接管系统媒体控件的实例开启 `mediaSession`（默认开启），也只给一个实例开启全局快捷键。调试用的 `?perf=1` 会写全局诊断对象。
 

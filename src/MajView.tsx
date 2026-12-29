@@ -219,6 +219,8 @@ export interface MajViewProps {
   judgeArea?: boolean;
   /** 隐藏所有音符 */
   hideNotes?: boolean;
+  /** 是否显示 PERFECT 等判定文字、BREAK 分数及 Slide/WiFi 完成箭头；隐藏时不影响音符及其他命中特效 */
+  showJudgementText?: boolean;
   /** 播放倍速（受控）；不传则由播放器自己的按钮管 */
   rate?: number;
   /** 是否响应指针手势（拖动判定盘调进度/音量/亮度、双击全屏）。默认关闭，由页面自己控制 */
@@ -255,7 +257,7 @@ function Player({
   settingsOpen: settingsOpenProp, onSettingsOpenChange, controlsHost, settingsHost, seekTo, command,
   onPlayingChange, showControls = true, showTimeline = false, timelineHost, showAnalyzer = false,
   caretTime = null, onTimelineScrub, onTimelineScrubEnd, preloadVideo = false, onTextError,
-  allowEmptyChart = false, judgeArea = false, hideNotes = false, rate: rateProp,
+  allowEmptyChart = false, judgeArea = false, hideNotes = false, showJudgementText = true, rate: rateProp,
   gestures = false, shortcuts = false,
 }: MajViewProps & { skinBase: string }) {
   const t = useLabels();
@@ -505,7 +507,7 @@ function Player({
     if (!host) return;
     let disposed = false;
     let created: Board | null = null;
-    Board.create(host, 'webgl', skinBase, { combo: comboRef.current, comboValue: comboValueRef.current, counter: counterRef.current, summary: summaryRef.current })
+    Board.create(host, 'webgl', skinBase, { combo: comboRef.current, comboValue: comboValueRef.current, counter: counterRef.current, summary: summaryRef.current, showJudgementText })
       .then((board) => {
         if (disposed) {
           board.destroy();
@@ -1456,9 +1458,12 @@ function Player({
 
   // 隐藏音符：交给渲染器，它一帧内自己判断
   useEffect(() => {
-    if (boardRef.current) boardRef.current.hideNotes = notesHidden;
+    if (boardRef.current) {
+      boardRef.current.hideNotes = notesHidden;
+      boardRef.current.showJudgementText = showJudgementText;
+    }
     frame();
-  }, [notesHidden, frame]);
+  }, [notesHidden, showJudgementText, frame]);
 
   /**
    * 播放器自带的键盘操作（song 页用；编辑器把快捷键提到页面层，不传 shortcuts）：
