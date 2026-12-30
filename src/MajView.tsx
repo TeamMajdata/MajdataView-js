@@ -168,8 +168,8 @@ export interface MajViewProps {
   trackUrl: string;
   /** 背景 PV 的地址；没有就不挂视频 */
   videoUrl?: string;
-  /** 曲名、曲师：显示在系统的媒体控件里（锁屏、控制中心、通知栏） */
-  title: string;
+  /** 曲名、曲师：显示在系统的媒体控件里（锁屏、控制中心、通知栏）；曲名未传时读取 maidata 的 &title= */
+  title?: string;
   artist?: string;
   level: number;
   cover: string;
@@ -314,6 +314,8 @@ function Player({
   // 还没有音乐时（或下载中）拖动时间轴的位置
   const previewTimeRef = useRef(0);
   const [settings, setSettings] = useState(() => loadSettings(settingsKey));
+  const [chartTitle, setChartTitle] = useState('');
+  const resolvedTitle = title ?? chartTitle;
   const settingsRef = useRef(settings);
   // First 偏移（秒）：谱面整体平移，渲染时把媒体时间往回挪这么多
   const firstOffsetRef = useRef(settings.FirstOffset / 1000);
@@ -334,7 +336,7 @@ function Player({
 
   // 性能信息：设置里的开关（默认关闭），?perf=1 可以强制打开
   const perfOn = settings.Perf || perfForced();
-  const perf = useMemo(() => (perfOn ? createPerf(`majview ${title}#${level}`) : null), [perfOn, title, level]);
+  const perf = useMemo(() => (perfOn ? createPerf(`majview ${resolvedTitle}#${level}`) : null), [perfOn, resolvedTitle, level]);
   const perfRef = useRef<HTMLDivElement>(null);
   const perfPaintRef = useRef(0);
   const perfFirstFrameRef = useRef(false);
@@ -687,6 +689,7 @@ function Player({
     if (valueHintRef.current) valueHintRef.current.hidden = true;
     setFastForward(false);
     setChart(null);
+    setChartTitle('');
     setWaveform(null);
     setSpectrum(null);
     // 上一条谱面的频谱结果作废（Worker 可能还在跑）
@@ -704,6 +707,7 @@ function Player({
         mark('majview:chart-request');
         const text = chartTextRef.current ?? (chartUrl ? await loadChartText(chartUrl, signal) : '');
         if (signal.aborted) return;
+        setChartTitle((readMaidata(text) as Record<string, string>).title ?? '');
         mark('majview:chart-response');
         let inputs: ReplayInputs | undefined;
         if (replay != null || replayRequest != null) {
@@ -752,6 +756,7 @@ function Player({
   const hotChartRef = useRef({ chartText, autoplayFrameRate });
   useEffect(() => {
     const textChanged = chartText !== undefined && hotChartRef.current.chartText !== chartText;
+    if (textChanged) setChartTitle((readMaidata(chartText) as Record<string, string>).title ?? '');
     const autoChanged = !Object.is(hotChartRef.current.autoplayFrameRate, autoplayFrameRate);
     hotChartRef.current = { chartText, autoplayFrameRate };
     const current = chartRef.current;
@@ -942,7 +947,7 @@ function Player({
   // 系统媒体控件：锁屏 / 控制中心 / 通知栏的播放、暂停、拖动、快进快退都接到这里。时间按界面上显示的算（减掉 begin）
   const media = useMediaSession({
     enabled: mediaSession,
-    title,
+    title: resolvedTitle,
     artist,
     artwork: cover,
     playing,
